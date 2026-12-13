@@ -1,5 +1,5 @@
 const PLATFORMS = "/api/model-platforms";
-const ROLES = "/api/model-roles";
+export const MODEL_ROLES_PATH = "/api/model-roles";
 const TABS = [["platforms", "平台"], ["chat", "聊天模型"], ["work", "后台工作模型"]];
 const ROLE_GROUPS = [
   ["整理记忆", ["summary", "diary", "extraction", "recent_notes_tidy", "receipt_judge", "image_description"]],
@@ -16,8 +16,8 @@ const ROLE_NOTES = {
   recent_notes_tidy: "整理记忆书签",
   receipt_judge: "每晚补判 TA 用到了哪些记忆",
   image_description: "把图片转成文字记下，要选能识图的模型",
-  sentinel: "参考最近两轮对话，补全这一轮用来搜记忆的话",
-  keyword: "从你的话里找出搜记忆用的词",
+  sentinel: "把你没说全的话补完整再找记忆，推荐 Gemini 3.8 Flash",
+  keyword: "从你的话里找出搜记忆用的词；开了哨兵时由哨兵代劳",
   final_rerank: "从搜到的记忆里挑出这一轮要用的",
 };
 const $ = (selector, parent) => parent.querySelector(selector);
@@ -32,7 +32,7 @@ export async function modelSettingsPage(main, deps) {
   const {api, esc, state, epoch, message, busy, allowLeave, popupDialog, recallReason, healthPath} = deps;
   const current = () => state.epoch === epoch;
   const [platforms, roles, settings, health] = await Promise.all([
-    ...[PLATFORMS, ROLES, "/api/model-configuration/status"].map((path) => api(path, {notifyAuth: current})),
+    ...[PLATFORMS, MODEL_ROLES_PATH, "/api/model-configuration/status"].map((path) => api(path, {notifyAuth: current})),
     healthPath ? api(healthPath, {notifyAuth: current}).catch(() => ({problems: []})) : {problems: []},
   ]);
   // Recall steps that keep failing, keyed by the row that can fix them.
@@ -343,6 +343,7 @@ export async function modelSettingsPage(main, deps) {
       const role = roles[name];
       const platformId = backup ? role.backup_platform_id : role.platform_id;
       const model = backup ? role.backup_model : role.model;
+      const pickerName = role.label.endsWith("模型") ? role.label : `${role.label}模型`;
       const alert = !backup && failing[name];
       const note = backup ? "" : alert
         ? `<span class="model-role-note model-alert-note">最近一直失败：${esc(alert)}</span>`
@@ -350,7 +351,7 @@ export async function modelSettingsPage(main, deps) {
       return `<div class="setting-row model-role-row" data-role="${name}" data-backup="${backup ? 1 : 0}">
         <span class="model-role-label"><span${alert ? ' class="model-alert-dot"' : ""}>${esc(ROLE_LABELS[name] || role.label)}</span>${note}</span><span class="setting-end">${display(platformId, model, backup ? "不用" : "未设置")}
         <span class="setting-chevron model-role-caret" aria-hidden="true">›</span></span>
-        <select class="model-role-select" aria-label="${esc(role.label)}${backup ? "备用模型" : "模型"}"></select></div>`;
+        <select class="model-role-select" aria-label="${esc(backup ? `${role.label}备用模型` : pickerName)}"></select></div>`;
     };
     const installed = [["嵌入", settings.embedding_model], ["第一级精排", settings.document_rerank_model]];
     const backups = Object.keys(roles).filter((name) => roles[name].supports_backup);
@@ -368,9 +369,9 @@ export async function modelSettingsPage(main, deps) {
         backup_platform_id: role.backup_platform_id, backup_model: role.backup_model, ...change};
       if (!body.platform_id) body = {platform_id: null, model: null, backup_platform_id: null, backup_model: null};
       try {
-        Object.assign(roles[name], await api(`${ROLES}/${name}`, {method: "PUT", body}));
+        Object.assign(roles[name], await api(`${MODEL_ROLES_PATH}/${name}`, {method: "PUT", body}));
         for (const linked of LINKED_ROLES[name] || []) {
-          Object.assign(roles[linked], await api(`${ROLES}/${linked}`, {method: "PUT",
+          Object.assign(roles[linked], await api(`${MODEL_ROLES_PATH}/${linked}`, {method: "PUT",
             body: {platform_id: body.platform_id, model: body.model, backup_platform_id: null, backup_model: null}}));
         }
         message("已保存");

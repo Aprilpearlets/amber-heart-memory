@@ -1,8 +1,8 @@
 import {coreMemoryPage, memosPage} from "./memos.js?v=41";
 import {importsPage} from "./imports.js?v=80";
 import {readPersonaFile} from "./persona-file.js?v=1";
-import {MANUAL} from "./manual.js?v=5";
-import {modelSettingsPage} from "./model-settings.js?v=15";
+import {MANUAL} from "./manual.js?v=7";
+import {MODEL_ROLES_PATH, modelSettingsPage} from "./model-settings.js?v=17";
 
 const basePath = new URL(import.meta.url).pathname.replace(
   /\/static\/app\.js$/,
@@ -214,8 +214,11 @@ function pageFromPath() {
   }
   return LEGACY[page] || (PAGES.includes(page) ? page : "overview");
 }
-function pageURL(page) {
-  if (Object.hasOwn(SETTINGS_PAGES, page)) return appPath("/settings?section=" + page.slice(4));
+function pageURL(page, chapter) {
+  if (Object.hasOwn(SETTINGS_PAGES, page)) {
+    const section = "/settings?section=" + page.slice(4);
+    return appPath(page === "set-manual" && chapter ? `${section}&chapter=${encodeURIComponent(chapter)}` : section);
+  }
   return appPath("/" + page);
 }
 function message(text) {
@@ -645,13 +648,13 @@ function wireSpaceSelector() {
     await navigate(state.page);
   };
 }
-async function navigate(page, push = true) {
+async function navigate(page, push = true, chapter) {
   pendingSaves.forEach(saver => saver.dispose());
   state.page = page;
   state.dirty = false;
   state.epoch++;
   const epoch = state.epoch;
-  if (push) history.pushState({}, "", pageURL(page));
+  if (push) history.pushState({}, "", pageURL(page, chapter));
   shell();
   if (push && (page === "settings" || FROM_SETTINGS.includes(page))) window.scrollTo(0, 0);
   let main = $("#main");
@@ -769,7 +772,7 @@ function wireGo(parent) {
       (element.onclick = async (event) => {
         event.preventDefault();
         if (!(await allowLeave())) return;
-        navigate(element.dataset.go);
+        navigate(element.dataset.go, true, element.dataset.chapter);
       }),
   );
 }
@@ -1761,12 +1764,7 @@ function recallAdvice(step) {
 function sentinelDetail(sentinel) {
   if (!sentinel) return "";
   const reasons = {
-    empty: "空消息，跳过哨兵",
     missing_model: "未配置哨兵模型，使用原话",
-    emoji_or_punctuation: "只有表情或标点，跳过哨兵",
-    small_talk: "简短应答或问候，跳过哨兵",
-    address_only: "只有称呼，跳过哨兵和关键词检索",
-    unchanged_no_keywords: "保留原话，哨兵未给出关键词",
     timeout: "哨兵超时，使用原话",
     prompt_unavailable: "哨兵提示词读取失败，使用原话",
     history_error: "最近两轮原话读取失败，使用原话",
@@ -1776,8 +1774,9 @@ function sentinelDetail(sentinel) {
     incomplete_response: "哨兵回复不完整，使用原话",
     invalid_response: "哨兵回复格式不合格，使用原话",
   };
+  const searchText = sentinel.reason === "rewritten" && sentinel.query ? sentinel.query : "使用原话";
   const reason = reasons[sentinel.reason];
-  return `<p class="conversation-body"><strong>检索句</strong> ${esc(sentinel.query)}</p>${reason ? `<p class="meta">${esc(reason)}</p>` : ""}`;
+  return `<p class="meta recall-search-text">本轮检索句：${esc(searchText)}</p>${reason ? `<p class="meta">${esc(reason)}</p>` : ""}`;
 }
 
 function recallProblems(errors) {
@@ -1788,7 +1787,7 @@ function recallProblems(errors) {
 }
 async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   const status = {failed: "上游失败 · 未获回应", incomplete: "未完成", generating: "正在回复", waiting_tools: "等待工具"};
-  const recallStatus = {ok: "召回完成", empty: "未召回卡片", failed: "召回失败，本轮未注入记忆", timeout: "召回超时，本轮未注入记忆", degraded: "部分检索没完成，已用找到的记忆", skipped_image: "纯图片消息，跳过召回", expired: "原文已删除", not_run: "未记录召回"};
+  const recallStatus = {ok: "", empty: "未召回卡片", failed: "召回失败，本轮未注入记忆", timeout: "召回超时，本轮未注入记忆", degraded: "部分检索没完成，已用找到的记忆", skipped_image: "纯图片消息，跳过召回", expired: "原文已删除", not_run: "未记录召回"};
   const toggle = $(".conversation-delete-toggle");
   const supplementToggle = $(".conversation-supplement-toggle");
   toggle.hidden = true;
@@ -1876,6 +1875,9 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
         const snapshot = result.recall_snapshot || {};
         const receipt = result.requests.find((r) => String(r.id) === detail.dataset.request)?.usage_receipt || {};
         const problems = recallProblems(snapshot.errors);
+        const status = snapshot.status === "timeout" && snapshot.cards?.length
+          ? "召回超时，已用来得及找到的记忆"
+          : recallStatus[snapshot.status] ?? "未记录召回";
         const cards = (snapshot.cards || []).map((card) => {
           const sources = (card.attached_children || []).map((child) => {
             const label = `附带来源 M-${child.memory_id} · ${child.title || "未命名卡片"}`;
@@ -1884,7 +1886,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
           }).join("");
           return `<div class="recalled-card"><h3>${esc(card.title || "未命名卡片")}<span class="receipt-label">${receiptLabel(receipt, card.memory_id)}</span></h3><p>${esc(card.content)}</p>${sources}</div>`;
         }).join("");
-        target.innerHTML = `<p class="meta">${esc(snapshot.status === "timeout" && snapshot.cards?.length ? "召回超时，已用来得及找到的记忆" : recallStatus[snapshot.status] || "未记录召回")}</p>${problems ? `<p class="meta recall-problems">${problems}</p>` : ""}${cards || '<p class="muted">本轮没有注入卡片。</p>'}`;
+        target.innerHTML = `${status ? `<p class="meta">${esc(status)}</p>` : ""}${problems ? `<p class="meta recall-problems">${problems}</p>` : ""}${cards || '<p class="muted">本轮没有注入卡片。</p>'}`;
         target.insertAdjacentHTML("afterbegin", sentinelDetail(snapshot.sentinel));
         wireGo(target);
         detail.dataset.loaded = "1";
@@ -2263,16 +2265,27 @@ function settingContent(page, config) {
       <p class="muted">关闭后，记忆书签不再显示这个分区，TA 也不会再往里记；已记下的内容会保留。</p>${saveStatusHTML()}</form>`;
     case "set-sentinel":
       return `<form id="sentinel-form">
-      <label class="check" for="sentinel-enabled"><input id="sentinel-enabled" type="checkbox" name="enabled" ${config.sentinel.enabled ? "checked" : ""}>开启哨兵</label>
-      <p class="muted">先在<a href="${pageURL("set-models")}" data-go="set-models">模型配置</a>的后台工作模型里选好哨兵模型。开启后，它会读取最近两轮原话，补全这一轮的检索句。</p>
-      <label for="sentinel-names">叫法对照<textarea id="sentinel-names" name="names" rows="4" placeholder="可以留空。也可以写人、宠物、植物、地方或物品的叫法，例如：团团是我家的猫。">${esc(config.sentinel.names)}</textarea></label>${saveStatusHTML()}</form>`;
+      <div class="sentinel-card">
+        <label class="check" for="sentinel-enabled"><input id="sentinel-enabled" type="checkbox" name="enabled" ${config.sentinel.enabled ? "checked" : ""}>开启哨兵</label>
+        <p class="muted sentinel-explanation">找记忆前，先把你话里省略的意思补完整，找得更准。每轮会多调用一次哨兵模型。<a href="${pageURL("set-manual", "哨兵")}" data-go="set-manual" data-chapter="哨兵">怎么用、选哪个模型 ›</a></p>
+        <p id="sentinel-model-warning" role="status" hidden>还没选哨兵模型，<a href="${pageURL("set-models")}" data-go="set-models">去模型配置</a></p>
+      </div>
+      <div class="sentinel-card sentinel-names">
+        <label for="sentinel-names">叫法对照（选填）</label>
+        <p class="muted" id="sentinel-names-help">填你平时说的外号、简称，左边是叫法，右边是它指的人或东西。不填也能用。</p>
+        <textarea id="sentinel-names" name="names" rows="5" aria-describedby="sentinel-names-help" placeholder="那男的 = 前男友阿杰&#10;糯米 = 家里那只橘猫&#10;阿财 = 阳台上那盆发财树&#10;老地方 = 公司楼下的咖啡店&#10;小白 = 我那辆白色电动车">${esc(config.sentinel.names)}</textarea>
+        ${saveStatusHTML()}
+      </div></form>`;
   }
 }
 
 async function settingPage(main, page, epoch, read) {
-  const config = configurationViews.includes(page) ? await read(url("/configuration")) : null;
+  const [config, roles] = await Promise.all([
+    configurationViews.includes(page) ? read(url("/configuration")) : null,
+    page === "set-sentinel" ? api(MODEL_ROLES_PATH, {notifyAuth: () => epoch === state.epoch}) : null,
+  ]);
   if (epoch !== state.epoch) return;
-  main.innerHTML = `<section class="settings-section" id="${page}" aria-labelledby="page-title">${settingContent(page, config)}</section>`;
+  main.innerHTML = `<section class="${page === "set-sentinel" ? "settings-stack" : "settings-section"}" id="${page}" aria-labelledby="page-title">${settingContent(page, config)}</section>`;
 
   const autosaveSetting = (form, path, key, readValue) => {
     const save = autoSave($(".autosave-status", form), readValue, async (value) => {
@@ -2340,6 +2353,11 @@ async function settingPage(main, page, epoch, read) {
     }
     case "set-sentinel": {
       const form = $("#sentinel-form", main);
+      const warning = $("#sentinel-model-warning", form);
+      const hasModel = Boolean(roles.sentinel?.platform_id && roles.sentinel.model);
+      const showMissingModel = () => { warning.hidden = !form.elements.enabled.checked || hasModel; };
+      showMissingModel();
+      form.elements.enabled.addEventListener("change", showMissingModel);
       autosaveSetting(form, "/sentinel", "sentinel", () => ({
         enabled: form.elements.enabled.checked, names: form.elements.names.value.trim(),
       }));
@@ -2403,6 +2421,7 @@ function manualPage(main) {
     };
   };
   const go = (index) => {
+    history.replaceState(history.state, "", pageURL("set-manual", index ? chapters[index].heading : null));
     show(index);
     window.scrollTo(0, 0);
     if (mobile.matches) {
@@ -2416,7 +2435,10 @@ function manualPage(main) {
     go(index);
     if (!mobile.matches) button.scrollIntoView({block: "nearest", inline: "nearest"});
   });
-  show(0);
+  const chapter = new URLSearchParams(location.search).get("chapter");
+  const initial = chapters.findIndex(({heading}) => heading === chapter);
+  if (initial > 0) go(initial);
+  else show(0);
 }
 
 function wirePersonaImport(form) {
@@ -2993,9 +3015,11 @@ async function start() {
     state.space =
       state.spaces.find((s) => s.id === saved)?.id || state.spaces[0]?.id || "";
     const page = pageFromPath();
-    state.openSupplement = page === "conversations" && new URLSearchParams(location.search).get("supplement") === "1";
+    const params = new URLSearchParams(location.search);
+    state.openSupplement = page === "conversations" && params.get("supplement") === "1";
     const currentURL = location.pathname + (pagePath() === "/settings" ? location.search : "");
-    if (currentURL !== pageURL(page)) history.replaceState({}, "", pageURL(page));
+    const canonicalURL = pageURL(page, params.get("chapter"));
+    if (currentURL !== canonicalURL) history.replaceState({}, "", canonicalURL);
     await navigate(page, false);
   } catch (error) {
     if (error.status === 401) {

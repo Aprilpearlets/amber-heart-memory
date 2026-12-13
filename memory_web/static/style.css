@@ -223,6 +223,14 @@ button.setting-row:not(:disabled):hover { background: transparent; color: #984f5
 .settings-section > .muted { margin: 5px 0 20px; max-width: 620px; line-height: 1.75; }
 .settings-section form { display: grid; gap: 16px; }
 .settings-section .actions { padding: 0; }
+#sentinel-form { display: grid; gap: 12px; }
+.sentinel-card { display: grid; gap: 8px; padding: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); font-size: 14px; line-height: 1.65; }
+.sentinel-card .muted { margin: 0; line-height: 1.75; }
+#sentinel-model-warning { margin: 0; color: #984f58; font-size: 12px; }
+#sentinel-form a { margin-inline-start: 4px; color: #984f58; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+#sentinel-model-warning a { margin-inline-start: 0; }
+.sentinel-names > label { font-weight: 500; }
+.sentinel-names textarea { display: block; line-height: 1.5; }
 .together-row { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
 .together-row > label { flex: 1 1 150px; max-width: 300px; }
 .people { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
@@ -318,7 +326,7 @@ dialog :is(.dialog-actions, .model-actions) button { min-height: 34px; padding: 
   .draft-props { gap: 10px; }
   .reader .actions button { font-size: 12px; padding-inline: 12px; }
   /* Reading stays compact; focused controls use 16px to avoid iPhone zoom. */
-  .readfield.body textarea:focus, .readfield.summary textarea:focus, #core-memory:focus,
+  .readfield.body textarea:focus, .readfield.summary textarea:focus,
   .draft-props > .prop select:focus { font-size: 16px; }
 
 }
@@ -327,6 +335,8 @@ dialog :is(.dialog-actions, .model-actions) button { min-height: 34px; padding: 
 .key-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 #space-key { width: 100%; min-width: 0; font-family: monospace; font-size: 13px; }
 #persona-text { min-height: 172px; }
+#persona-text, #sentinel-names { font-size: 13px; }
+#persona-text:focus, #sentinel-names:focus, #core-memory:focus { font-size: 16px; }
 .persona-import { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 8px; }
 .conversation-list { max-width: 760px; margin-inline: auto; }
 .conversation-more { min-height: 24px; line-height: 24px; margin: 0 auto 8px; text-align: center; }
@@ -384,6 +394,7 @@ button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding:
 .conversation-recall { margin-top: 6px; font-size: 11px; }
 .conversation-recall > summary { width: fit-content; padding: 3px 9px; border-radius: 5px; background: var(--rose); color: #98565e; font-weight: 500; cursor: pointer; }
 .recall-detail { padding: 10px 0; }
+.recall-search-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .recalled-card { border-top: 1px solid var(--line); padding: 10px 0; margin-top: 8px; }
 .recalled-card h3 { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
 .recalled-card > p, .recalled-source > p { margin-top: 6px; font-size: 12px; }
@@ -792,6 +803,10 @@ button.model-add-platform-link { display: block; margin: 12px 0 0 2px; padding: 
 .model-role-caret { transform: rotate(90deg); }
 .model-role-label { display: flex; flex-direction: column; gap: 1px; padding: 5px 0; flex: 0 1 auto !important; min-width: 5.5em; }
 .model-role-note { font-size: 11px; color: var(--muted); line-height: 1.4; }
+.model-role-row[data-role="sentinel"] { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
+.model-role-row[data-role="sentinel"] .model-role-label { display: contents; }
+.model-role-row[data-role="sentinel"] .model-role-note { grid-column: 1 / -1; grid-row: 2; font-size: 12px; }
+.model-role-row[data-role="sentinel"] .setting-end { grid-column: 2; grid-row: 1; }
 .model-alert-note { color: var(--error); }
 .model-alert-dot::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--error); vertical-align: 0.35em; }
 .recall-alert a, .recall-problems a { color: #984f58; white-space: nowrap; }
