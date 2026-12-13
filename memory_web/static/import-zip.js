@@ -60,19 +60,23 @@ async function directory(file) {
   const tail = await read(file, file.size - length, length);
   for (let end = length - 22; end >= 0; end--) {
     if (u32(tail, end) !== ZIP_END || end + 22 + u16(tail, end + 20) !== length) continue;
-    if (u16(tail, end + 4) || u16(tail, end + 6)) break;
+    if (u16(tail, end + 4)) break;
+    const directoryDisk = u16(tail, end + 6);
     const diskCount = u16(tail, end + 8);
     const classic = {count: u16(tail, end + 10), size: u32(tail, end + 12),
       start: u32(tail, end + 16), end: file.size - length + end};
     const locator = end - 20;
     let bounds = classic;
     if (locator >= 0 && u32(tail, locator) === ZIP64_LOCATOR) {
+      // Kelivo uses the ZIP64 placeholder for the directory's starting disk.
+      if (directoryDisk !== 0 && directoryDisk !== UINT16_MAX) break;
       bounds = await zip64Directory(file, tail, locator, classic.end - 20);
       if ((diskCount !== UINT16_MAX && diskCount !== bounds.count) ||
           (classic.count !== UINT16_MAX && classic.count !== bounds.count) ||
           (classic.size !== UINT32_MAX && classic.size !== bounds.size) ||
           (classic.start !== UINT32_MAX && classic.start !== bounds.start)) break;
-    } else if (classic.count !== diskCount || classic.count === UINT16_MAX || classic.start === UINT32_MAX) break;
+    } else if (directoryDisk || classic.count !== diskCount ||
+        classic.count === UINT16_MAX || classic.start === UINT32_MAX) break;
     const {count, size, start} = bounds;
     // Limit the metadata read as well as the entry payload reads.
     if (size > 8 * 1024 * 1024 || start !== bounds.end - size || count > size / 46) break;

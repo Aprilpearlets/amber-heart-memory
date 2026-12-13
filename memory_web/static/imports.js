@@ -1,4 +1,4 @@
-import {packOperitFiles, prepareImportUpload} from "./import-zip.js?v=3";
+import {packOperitFiles, prepareImportUpload} from "./import-zip.js?v=4";
 
 const names = {chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini", deepseek: "DeepSeek", kelivo: "Kelivo", operit: "Operit", memory: "自己整理的记忆"};
 const usesGroups = source => source === "kelivo" || source === "operit";

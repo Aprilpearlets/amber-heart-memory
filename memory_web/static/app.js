@@ -1,5 +1,5 @@
 import {coreMemoryPage, memosPage} from "./memos.js?v=40";
-import {importsPage} from "./imports.js?v=78";
+import {importsPage} from "./imports.js?v=79";
 import {readPersonaFile} from "./persona-file.js?v=1";
 import {MANUAL} from "./manual.js?v=2";
 import {modelSettingsPage} from "./model-settings.js?v=14";

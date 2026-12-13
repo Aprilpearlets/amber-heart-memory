@@ -61,7 +61,7 @@ def kelivo_zip64_bytes(entries, *, extra=b""):
     count = len(members)
     record = pack("<IQHHIIQQQQ", 0x06064B50, 44, 45, 45, 0, 0, count, count, size, start)
     locator = pack("<IIQI", 0x07064B50, 0, end, 1)
-    legacy = pack("<IHHHHIIH", 0x06054B50, 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0)
+    legacy = pack("<IHHHHIIH", 0x06054B50, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0)
     return bytes(data[:end]) + record + locator + legacy
 
 
@@ -178,13 +178,16 @@ class BrowserImportZipTests(unittest.TestCase):
     def test_invalid_zip64_metadata_falls_back_to_original(self):
         self.page.goto(ORIGIN)
         source = kelivo_zip64_bytes(KELIVO)
-        locator = len(source) - 22 - 20
+        end = len(source) - 22
+        locator = end - 20
         record = locator - 56
         central = unpack_from("<Q", source, record + 48)[0]
         for offset, fmt, value in (
             (locator + 8, "<Q", record - 1),
             (locator + 8, "<Q", 1 << 53),
             (locator + 16, "<I", 2),
+            (end + 6, "<H", 1),
+            (record + 20, "<I", 1),
             (record + 24, "<Q", 1),
             (record + 40, "<Q", 8 * 1024**2 + 1),
             (record + 48, "<Q", central + 1),
@@ -222,10 +225,13 @@ class BrowserImportZipTests(unittest.TestCase):
         source = archive_bytes([("conversations.json", b"[]")])
         encrypted = bytearray(source)
         encrypted[encrypted.index(b"PK\x01\x02") + 8] |= 1
+        missing_locator = bytearray(source)
+        end = missing_locator.rindex(b"PK\x05\x06")
+        pack_into("<H", missing_locator, end + 6, 0xFFFF)
         buffer = BytesIO()
         with ZipFile(buffer, "w") as archive, archive.open("conversations.json", "w", force_zip64=True) as entry:
             entry.write(b"[]")
-        for payload in (bytes(encrypted), buffer.getvalue(), b"unreadable ZIP"):
+        for payload in (bytes(encrypted), bytes(missing_locator), buffer.getvalue(), b"unreadable ZIP"):
             with self.subTest(size=len(payload)):
                 self.assertEqual(self.upload("chatgpt", payload), payload)
         self.page.evaluate("window.DecompressionStream = undefined")
