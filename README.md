@@ -427,7 +427,7 @@ git pull
 ./install.sh
 ```
 
-`install.sh` 检测到已有配置时只做升级：重新构建、自动升级数据库结构、重启服务，配置和数据都保持不变。
+`install.sh` 检测到已有配置时会重新构建、升级数据库结构并重启服务。升级会把 `.env` 里的 `MEMORY_PROXY_RECALL_TIMEOUT_SECONDS=8` 更新为 `20`，其余配置和数据继续保留。
 
 升级完成后，如果 `.env` 还留着已迁入网页的旧模型变量，终端会列出可删除的变量名。嵌入借用主上游时，继续保留 `MEMORY_UPSTREAM_BASE_URL` 和 `MEMORY_UPSTREAM_API_KEY`。
 

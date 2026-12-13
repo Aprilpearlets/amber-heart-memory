@@ -319,7 +319,8 @@ class ProxyService:
         self.lease_tasks = set()
         self.stopping = asyncio.Event()
         self.reaper = None
-        self.context = HostedContext(settings, models)
+        self.context = HostedContext(settings, models,
+            sentinel_role=lambda: self.model_config.models_for("sentinel")[0], transport=transport)
         self.reasoning = ReasoningCache()
         self.summaries = SummaryJobs(settings, summary_models)
         self.images = ImageJobs(settings,image_models,on_saved=self.summaries.schedule)

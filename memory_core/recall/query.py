@@ -1,4 +1,4 @@
-"""Existing conditional keyword cleaning; embeddings always keep the raw query."""
+"""Conditional keyword cleaning and the whole-term BM25 query contract."""
 
 import json
 from pathlib import Path
@@ -18,7 +18,10 @@ def strip_addresses(query, ignored_terms):
     return clean_address_terms(query, ignored_terms).strip(EDGE_CHARS + " ")
 
 
-def keyword_query(query, ignored_terms):
+def keyword_query(query, ignored_terms, *, keyword_terms=None):
+    if keyword_terms is not None:
+        terms = [normalize_token(term) for term in keyword_terms]
+        return " OR ".join(terms), terms
     candidates = tokenize(query, ignored_terms)
     terms = list(dict.fromkeys(candidates))
     positions = {term: candidates.index(term) for term in terms}

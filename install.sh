@@ -2,7 +2,7 @@
 # Amber Heart 一键安装与升级。
 #
 # 首次运行：分别配置嵌入、可选的第一级精排和对话，生成 .env 后构建并启动。
-# 升级：保留 .env 和数据库里的配置，提示可清理的旧模型变量。
+# 升级：迁移旧的召回总时限默认值，保留其他配置，提示可清理的旧模型变量。
 #
 # 非交互安装使用以下环境变量。留空的非密钥项用推荐值：
 #   AMBER_EMBEDDING_BASE_URL、AMBER_EMBEDDING_API_KEY、AMBER_EMBEDDING_MODEL、
@@ -52,16 +52,17 @@ random_secret() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40; }
 fernet_key() { head -c 32 /dev/urandom | base64 | tr -d '\n' | tr '+/' '-_'; }
 
 # set_env 键 值：替换 .env 中已有（或被注释掉的）同名行，没有就追加。值通过环境变量传给 awk，避免转义问题。
-set_env() {
-  local key=$1
+set_env() (
+  local key=$1 temporary
+  temporary=$(mktemp "$ENV_FILE.tmp.XXXXXX")
+  trap 'rm -f -- "$temporary"' EXIT
   KEY=$key VALUE=$2 awk '
     BEGIN { done = 0 }
     $0 ~ "^#? *" ENVIRON["KEY"] "=" { if (!done) { print ENVIRON["KEY"] "=" ENVIRON["VALUE"]; done = 1 }; next }
     { print }
     END { if (!done) print ENVIRON["KEY"] "=" ENVIRON["VALUE"] }
-  ' "$ENV_FILE" > "$ENV_FILE.tmp" && mv "$ENV_FILE.tmp" "$ENV_FILE"
-  chmod 600 "$ENV_FILE"
-}
+  ' "$ENV_FILE" > "$temporary" && mv "$temporary" "$ENV_FILE"
+)
 get_env() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1; }
 
 compose() { docker compose "$@"; }
@@ -190,7 +191,7 @@ first_time_config() (
   ask AMBER_TIMEZONE "时区（日记等每日任务按它的凌晨 3 点划分一天）" "Asia/Shanghai"
 
   ENV_FILE=$(mktemp .env.install.XXXXXX)
-  trap 'rm -f -- "$ENV_FILE" "$ENV_FILE.tmp"' EXIT
+  trap 'rm -f -- "$ENV_FILE"' EXIT
   cp .env.example "$ENV_FILE"
   set_env MEMORY_DB_ADMIN_PASSWORD "$(random_secret)"
   set_env MEMORY_DB_OWNER_PASSWORD "$(random_secret)"
@@ -257,7 +258,11 @@ main() {
   local upgrade=0
   if [ -f "$ENV_FILE" ]; then
     upgrade=1
-    say "检测到已有 .env，按升级处理（配置保持不变）"
+    say "检测到已有 .env，按升级处理"
+    if [ "$(get_env MEMORY_PROXY_RECALL_TIMEOUT_SECONDS)" = 8 ]; then
+      set_env MEMORY_PROXY_RECALL_TIMEOUT_SECONDS 20
+      say "已将召回总时限的旧默认值从 8 秒更新为 20 秒"
+    fi
   else
     first_time_config
   fi

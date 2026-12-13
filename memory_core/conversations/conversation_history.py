@@ -299,6 +299,29 @@ class ConversationHistory:
             ),
         )
 
+    def sentinel_history(self, turn):
+        """Read two adopted turns even when the hosted context has summarized them."""
+        with connect(self.dsn) as c:
+            rows = c.execute(
+                """WITH recent AS (
+                    SELECT id, position_id FROM memory_core.conversation_turns
+                    WHERE bot_id=%s AND position_id<%s AND hook_session IS NOT DISTINCT FROM %s
+                    AND history_state='current' AND content_deleted_at IS NULL
+                    ORDER BY position_id DESC LIMIT 2
+                )
+                SELECT m.role, m.content_parts FROM recent
+                JOIN memory_core.conversation_messages m ON m.turn_id=recent.id
+                WHERE m.bot_id=%s AND m.content_deleted_at IS NULL
+                ORDER BY recent.position_id, m.event_index""",
+                (self.space_id, turn["position_id"], turn["hook_session"], self.space_id),
+            ).fetchall()
+        history = []
+        for row in rows:
+            content = "".join(p["text"] for p in row["content_parts"] if p["type"] == "text").strip()
+            if content:
+                history.append({"role": row["role"], "content": content})
+        return history
+
     def recall_cards(self, result):
         """Snapshot approved full text from this space, never trust a foreign ID."""
         final = {row["memory_id"]: row for row in result.get("final", [])[:5]}

@@ -49,7 +49,7 @@ class HostedConfigTests(unittest.TestCase):
             "test", "owner", "https://memory.example.test", Path("/tmp/synthetic.hash")
         )
         self.assertEqual(
-            (settings.recall_timeout_seconds, settings.previous_day_messages), (8, 4)
+            (settings.recall_timeout_seconds, settings.previous_day_messages), (20, 4)
         )
         environ = dict(
             MEMORY_DSN="test",

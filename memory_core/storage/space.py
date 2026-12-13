@@ -307,6 +307,24 @@ class SpaceConfiguration:
             self._align_unfinished_revisions(connection, space_id, version, expected_revision + 1)
             return read_policy(connection,space_id)
 
+    def set_recall_sentinel(self, space_id, *, expected_revision, enabled, names):
+        from .schema import RECALL_SENTINEL_VERSION
+
+        if type(enabled) is not bool or not isinstance(names, str):
+            raise ValueError('哨兵设置须包含布尔开关和叫法对照文字')
+        with connect(self.dsn) as connection:
+            version = connection.execute('SELECT version FROM memory_core.installation').fetchone()['version']
+            if version < RECALL_SENTINEL_VERSION:
+                raise ValueError(f'哨兵需要先升级记忆核心到版本 {RECALL_SENTINEL_VERSION}')
+            if not self._lock(connection, space_id, expected_revision):
+                raise ValueError('空间尚未配置')
+            connection.execute('''UPDATE memory_core.space_policies SET recall_sentinel_enabled=%s,
+                recall_sentinel_names=%s,revision=revision+1,
+                updated_at=memory_core.format_timestamp(CURRENT_TIMESTAMP) WHERE bot_id=%s''',
+                (enabled, names.strip(), space_id))
+            self._align_unfinished_revisions(connection, space_id, version, expected_revision + 1)
+            return read_policy(connection, space_id)
+
     @staticmethod
     def _align_unfinished_revisions(connection, space_id, schema_version, revision):
         # Keep the review clock and the snapshot of how each draft was generated.

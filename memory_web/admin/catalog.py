@@ -151,6 +151,8 @@ class Catalog:
                 "auto_approve_enabled": policy.get("auto_approve_enabled",policy.get("review_mode","auto")=="auto"),
                 "auto_approve_delay_hours": self.approval_policy.delay_hours,
                 "period_notes_enabled": policy.get("period_notes_enabled", True),
+                "sentinel": {"enabled": policy.get("recall_sentinel_enabled", False),
+                             "names": policy.get("recall_sentinel_names", "")},
                 "version": VERSION,
                 "topics": topics,
                 "known_entities": context["known_entities"],
@@ -443,6 +445,7 @@ class Catalog:
                 """SELECT id,position_id,business_date,created_at,generation_state,content_deleted_at,
                 CASE WHEN jsonb_typeof(recall_snapshot->'cards')='array'
                      THEN jsonb_array_length(recall_snapshot->'cards') ELSE 0 END AS recall_count,
+                recall_snapshot ? 'sentinel' AS has_sentinel,
                 context_manifest->'summary_ids' AS summary_ids,context_manifest->'history_omitted' AS history_omitted,
                 """ + summary_field + """
                 FROM memory_core.conversation_turns

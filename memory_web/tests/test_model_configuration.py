@@ -93,7 +93,9 @@ class ModelConfigurationTests(DatabaseTestCase):
             ("OpenRouter", True, MAIN_KEY[-4:]))
         self.assertNotIn(MAIN_KEY, response.text)
         roles = client.get(ROLES).json()
-        for name in ROLE_LABELS:
+        self.assertIsNone(roles["sentinel"]["platform_id"])
+        self.assertEqual(app.state.model_config.models_for("sentinel"), (ModelRole(), ModelRole()))
+        for name in ROLE_LABELS.keys() - {"sentinel"}:
             self.assertEqual(roles[name]["platform_id"], platform["id"])
             primary, backup = app.state.model_config.models_for(name)
             self.assertEqual(primary, ModelRole(f"primary/{name}", main, MAIN_KEY))

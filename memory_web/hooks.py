@@ -218,7 +218,7 @@ class Hooks:
             query = content if isinstance(content, str) else "".join(
                 part["text"] for part in content if part["type"] == "text"
             )
-            snapshot = await context.recall(store, query.strip(), source["history"])
+            snapshot = await context.recall(store, query.strip(), source)
             snapshot["hook_user_name"] = name
             if claude:
                 snapshot["cards"] = _claude_cards(snapshot["cards"], name)

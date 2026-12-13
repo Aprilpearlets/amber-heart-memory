@@ -97,6 +97,31 @@ class RecallTests(DatabaseTestCase):
         self.assertEqual(result['retrieval_stats']['status'],'empty')
         self.assertEqual(models.calls,[('embed','植物')])
 
+    def test_sentinel_keywords_match_whole_index_terms_and_skip_cleaning(self):
+        exact = self.store.write_card('双词条目', self.vector, [KeywordToken('合成 短语')])
+        partial = self.store.write_card('单词条目', self.vector, [KeywordToken('短语')])
+        query = '需要去补全的一句比十五个字符还要更长的原话'
+        models = FixedModels({'embed': {query: self.vector},
+                              'clean_query': {}})
+        sentinel = dict(query=query, reason='unchanged', keywords=['合成 短语'])
+        result = self.run_recall(models, query=query, rerank=False, sentinel=sentinel)
+        hits = {r['memory_id']: r['route_hits'] for r in result['candidates']}
+        self.assertIn('keyword', hits[exact])
+        self.assertNotIn('keyword', hits[partial])
+        self.assertEqual(models.calls, [('embed', query)])
+        self.assertEqual(result['retrieval_stats']['graph_seeds']['keyword_terms'], ['合成 短语'])
+
+    def test_sentinel_fallback_keeps_original_query_without_tail(self):
+        self.cards(7)
+        rows = self.candidates()
+        models, _ = self.models(rows)
+        sentinel = dict(query='植物', reason='timeout', keywords=[])
+        result = self.run_recall(models, sentinel=sentinel,
+                                 messages=[{'role': 'assistant', 'content': '上次在植物园看见了什么？'}])
+        self.assertEqual(result['retrieval_stats']['rerank_context']['reason'], 'sentinel_enabled')
+        self.assertFalse(result['retrieval_stats']['rerank_context']['tail_used'])
+        self.assertNotIn('error', result['selection_stats'])
+
     def test_final_short_duplicate_out_of_range_empty_and_timeout_fall_back_to_ordered_five(self):
         self.cards(8)
         rows=self.candidates()

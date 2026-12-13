@@ -11,6 +11,7 @@ from memory_core.conversations.conversation_context import content_parts
 from memory_core.recall.recall import RecallService
 from memory_core.recall.recall_config import RecallSettings
 from memory_core.recall.search_store import SearchStore
+from memory_core.recall.sentinel import rewrite_for_recall
 from memory_core.daily.summary_policy import SummarySettings
 from memory_core.daily.daily_policy import DailySettings
 from memory_core.models.http_transport import call_deadline
@@ -54,9 +55,10 @@ class DeadlineModels:
 
 
 class HostedContext:
-    def __init__(self, settings, models=None):
+    def __init__(self, settings, models=None, *, sentinel_role=None, transport=None):
         self.settings = settings
         self.models = models or MissingRecallModels()
+        self.sentinel_role, self.transport = sentinel_role, transport
         self.recall_settings = RecallSettings.from_env()
         self.summary_settings = SummarySettings.from_env()
         self.daily_settings = DailySettings.from_env()
@@ -75,16 +77,22 @@ class HostedContext:
             for p in content_parts(body["messages"][-1].get("content"))
             if p["type"] == "text"
         ).strip()
-        snapshot = await self.recall(store, query, source["history"])
+        snapshot = await self.recall(store, query, source)
         return await run_in_threadpool(
             store.save_context, record, body, source, snapshot
         )
 
-    async def recall(self, store, query, history):
+    async def recall(self, store, query, source):
         snapshot = {"status": "skipped_image", "cards": []}
         if query:
             started = monotonic()
             deadline = started + self.settings.recall_timeout_seconds
+            sentinel = None
+            if source["policy"].get("recall_sentinel_enabled"):
+                role = self.sentinel_role() if self.sentinel_role else None
+                sentinel = await rewrite_for_recall(
+                    query, role, store, source, deadline=deadline, transport=self.transport,
+                )
             best = {"status": "timeout", "cards": []}
             if self.recall_workers is None:
                 # Recall workers wait for model workers, so they cannot share
@@ -136,9 +144,10 @@ class HostedContext:
                     cleaner=models,
                     reranker=models,
                     selector=models,
-                    messages=history,
+                    messages=source["history"],
                     check_time=check_time,
                     on_progress=save_progress,
+                    sentinel=sentinel,
                 )
                 check_time()
                 cards = store.recall_cards(result)
@@ -162,4 +171,6 @@ class HostedContext:
                     "error_type": type(exc).__name__,
                 }
             snapshot["elapsed_ms"] = round((monotonic() - started) * 1000)
+            if sentinel is not None:
+                snapshot["sentinel"] = sentinel
         return snapshot

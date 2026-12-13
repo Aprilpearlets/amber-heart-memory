@@ -72,6 +72,7 @@ python3 -m memory_web
 | 参与者名字和又名 | `PUT /api/spaces/{space}/participants` | `expected_revision`、`user`、`assistant`（各含 `name`、`aliases`），可选 `acquaintance_date` |
 | 待审核卡自动收录开关 | `PATCH /api/spaces/{space}/auto-approval` | `expected_revision`、`auto_approve_enabled` |
 | 记忆书签“月经周期”开关 | `PATCH /api/spaces/{space}/period-notes` | `expected_revision`、`period_notes_enabled` |
+| 哨兵开关、叫法对照 | `PATCH /api/spaces/{space}/sentinel` | `expected_revision`、`sentinel`（含 `enabled`、`names`） |
 | 记忆书签正文 | `GET` / `PUT /api/spaces/{space}/recent-notes` | PUT：`expected_version`（GET 返回的 `version`）、`sections` |
 | 访问钥匙 | `GET` 查看、`POST` 生成新钥匙（旧的作废）、`DELETE` 作废 `/api/spaces/{space}/access-key` | — |
 | 读取及时摘要进度和状态 | `GET /api/spaces/{space}/summaries/status` | — |
@@ -312,7 +313,9 @@ Kelivo 可按上述方式配置；本批已用官方 Python SDK 客户端完成�
 
 ### 召回、总时限和回执
 
-本轮用户纯文字送入 `RecallService`，图片不参与查询，纯图片直接跳过。关键词整理失败使用去掉称呼的原句。文档精排失败用粗排顺序，最终精排失败取排序前五，再按[核心召回规则](../memory_core/README.md#自动召回与固定模型验证)分配名额。到达 `MEMORY_PROXY_RECALL_TIMEOUT_SECONDS`（默认 8 秒）时使用最近完成阶段的结果，父总结还在读取时只用未归档且无父总结的粗排卡片。主题总结正文后带本轮附带来源全文和 `memory` 工具的 `get_sources` 调用提示。附带来源共用总结的编号和使用计数。召回状态、降级阶段、实际注入的卡片及附带来源和上下文组成保存在本轮，不作为新的聊天原料。工具续轮直接使用冻结内容。
+本轮用户纯文字送入 `RecallService`，图片不参与查询，纯图片直接跳过。关键词整理失败使用去掉称呼的原句。文档精排失败用粗排顺序，最终精排失败取排序前五，再按[核心召回规则](../memory_core/README.md#自动召回与固定模型验证)分配名额。到达 `MEMORY_PROXY_RECALL_TIMEOUT_SECONDS`（默认 20 秒）时使用最近完成阶段的结果，父总结还在读取时只用未归档且无父总结的粗排卡片。`install.sh` 升级时将 `.env` 中的旧默认值 `8` 更新为 `20`。主题总结正文后带本轮附带来源全文和 `memory` 工具的 `get_sources` 调用提示。附带来源共用总结的编号和使用计数。召回状态、降级阶段、实际注入的卡片及附带来源和上下文组成保存在本轮。工具续轮直接使用冻结内容。
+
+「设置 → 哨兵」按空间保存开关和叫法对照。开关默认关闭，「模型配置 → 后台工作模型」有独立的哨兵模型岗位。两处就绪后，代理和聊天钩子在自动召回前把安装时区的日期与星期、参与者名字和别名、最近两轮原话及本轮文字交给哨兵。填写了叫法对照才把它一起送给模型。哨兵最多用 4 秒，计入召回总时限。无有效改写时沿用本轮原话，记录页显示检索句和跳过或回退原因。OpenRouter 上的 Gemini 用 `reasoning.effort=low`，DeepSeek V4 Pro 按平台关闭思考。
 
 总时限包括召回服务初始化、清洗、检索、两级精排与召回卡片记录读取。同步调用到点时可能还在后台结束，轮次沿用到点前已取得的卡片，并停止后续阶段。正常启动装配 HTTP 岗位，未配置岗位按既有逐级退路运行并记录降级或失败。合成验收显式使用 `MEMORY_WEB_FIXED_MODELS_FILE` 或 Python 工厂的 `recall_models` 注入。
 

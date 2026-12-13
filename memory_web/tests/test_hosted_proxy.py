@@ -93,6 +93,107 @@ class HostedProxyTests(DatabaseTestCase):
         ).json()["csrf"]
         return {"Origin": ORIGIN, "X-CSRF-Token": csrf}
 
+    def test_sentinel_uses_raw_history_and_drives_recall(self):
+        admin = self.login()
+        roles = self.http.get("/api/model-roles").json()
+        self.assertIsNone(roles["sentinel"]["model"])
+        config_path = "/api/spaces/one/configuration"
+        config = self.http.get(config_path).json()
+        self.assertEqual(config["sentinel"], {"enabled": False, "names": ""})
+        self.config.configure("one", Participant("用户", ("小满",)), Participant("助手", ("小言",)),
+                              expected_revision=config["revision"])
+        self.chat("旧轮次一")
+        messages = [{"role": "user", "content": "旧轮次二"}]
+        self.fake.tool_batches = [[{"id": "call-0", "type": "function",
+                                   "function": {"name": "weather", "arguments": "{}"}}]]
+        first = self.chat(model="synthetic-round", messages=messages)
+        self.assertEqual(first.status_code, 200, first.text)
+        messages += [first.json()["choices"][0]["message"],
+                     {"role": "tool", "tool_call_id": "call-0", "content": "工具结果不应发送"}]
+        self.assertEqual(self.chat(model="synthetic-round", messages=messages).status_code, 200)
+
+        def save(enabled, names):
+            live = self.http.get(config_path).json()
+            response = self.http.patch("/api/spaces/one/sentinel", headers=admin, json={
+                "expected_revision": live["revision"], "sentinel": {"enabled": enabled, "names": names},
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()["sentinel"]
+
+        def last_recall():
+            turn = self.http.get("/api/spaces/one/conversations").json()["items"][-1]
+            return self.http.get(f"/api/spaces/one/conversations/{turn['id']}/recall").json()["recall_snapshot"]
+
+        self.assertEqual(save(True, "  团团是猫  "), {"enabled": True, "names": "团团是猫"})
+        self.chat("还没有选模型")
+        missing = last_recall()
+        self.assertEqual(missing["sentinel"]["reason"], "missing_model")
+        self.assertFalse(missing["cards"])
+        self.assertTrue(self.http.get("/api/spaces/one/conversations").json()["items"][-1]["has_sentinel"])
+
+        sentinel = FakeUpstream()
+        self.addCleanup(sentinel.close)
+        model_config = self.application.state.model_config
+        platform = model_config.add_platform("合成哨兵", sentinel.url, "synthetic-sentinel")
+        response = self.http.put("/api/model-roles/sentinel", headers=admin, json={
+            "platform_id": str(platform.id), "model": "synthetic-sentinel",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.cards(7)
+        self.application.state.proxy.context.summary_settings = replace(
+            self.application.state.proxy.context.summary_settings, max_history_chars=1,
+        )
+        sentinel.stream_parts = ['{"changed":true,"query":"取消猫咪聚会？","keywords":["猫咪聚会"]}']
+        self.models.calls.clear()
+        with patch.object(self.models, "rerank", wraps=self.models.rerank) as rerank, \
+             patch.object(self.models, "select", wraps=self.models.select) as select:
+            response = self.chat("要不取消？")
+        self.assertEqual(response.status_code, 200, response.text)
+        sent = sentinel.requests[-1]["body"]
+        self.assertEqual(sent["response_format"], {"type": "json_object"})
+        material = json.loads(sent["messages"][1]["content"])
+        self.assertEqual(material["叫法对照"], "团团是猫")
+        self.assertEqual(material["参与者"]["用户"], {"名字": "用户", "别名": ["小满"]})
+        self.assertEqual([m["content"] for m in material["最近两轮原话"] if m["role"] == "user"],
+                         ["旧轮次二", "还没有选模型"])
+        self.assertNotIn("weather", str(material))
+        self.assertNotIn("工具结果不应发送", str(material))
+        self.assertEqual(material["用户当前这句话"], "要不取消？")
+        self.assertIn(("embed", "取消猫咪聚会？"), self.models.calls)
+        for call in (rerank.call_args, select.call_args):
+            self.assertIn("检索句：取消猫咪聚会？", call.args[0])
+            self.assertIn("用户原话（保留语气和态度）：要不取消？", call.args[0])
+        self.assertEqual(last_recall()["sentinel"]["query"], "取消猫咪聚会？")
+
+        self.chat("小言💕")
+        self.assertEqual(last_recall()["sentinel"]["reason"], "address_only")
+        self.assertEqual(len(sentinel.requests), 1)
+        save(True, "")
+        sentinel.stream_parts = ['{"changed":false,"query":"错的原话","keywords":[]}']
+        self.chat("格式检查")
+        failed = last_recall()["sentinel"]
+        self.assertEqual((failed["query"], failed["reason"], failed["validation_error"]),
+                         ("格式检查", "invalid_response", "unchanged_query_mismatch"))
+        sent = sentinel.requests[-1]["body"]
+        self.assertNotIn("叫法对照", json.loads(sent["messages"][1]["content"]))
+        response = self.http.put("/api/model-roles/sentinel", headers=admin, json={
+            "platform_id": str(platform.id), "model": "synthetic-slow",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        sentinel.stream_parts = None
+        with patch("memory_core.recall.sentinel.TIMEOUT_SECONDS", 0.5):
+            self.chat("流式超时检查")
+        sentinel.release.set()
+        timed_out = last_recall()["sentinel"]
+        self.assertEqual((timed_out["query"], timed_out["reason"]), ("流式超时检查", "timeout"))
+        self.assertEqual(sentinel.requests[-1]["body"]["model"], "synthetic-slow")
+        self.assertIn(("embed", "流式超时检查"), self.models.calls)
+        save(False, "团团是猫")
+        self.chat("关闭以后")
+        self.assertNotIn("sentinel", last_recall())
+        self.assertEqual(len(sentinel.requests), 3)
+        self.assertEqual(self.http.get("/api/model-roles").json()["sentinel"]["model"], "synthetic-slow")
+
     def test_upstream_only_hosted_history_no_frontend_history_and_persona(self):
         self.chat("真实时间线的第一句")
         self.config.set_persona("one", expected_revision=1, persona="后端中性人设")

@@ -3,7 +3,7 @@ const ROLES = "/api/model-roles";
 const TABS = [["platforms", "平台"], ["chat", "聊天模型"], ["work", "后台工作模型"]];
 const ROLE_GROUPS = [
   ["整理记忆", ["summary", "diary", "extraction", "recent_notes_tidy", "receipt_judge", "image_description"]],
-  ["找记忆", ["keyword", "final_rerank"]],
+  ["找记忆", ["sentinel", "keyword", "final_rerank"]],
 ];
 // One plain line under each role, so people know what the model is used for.
 // Rows that set more than one role at once: card extraction and topic summaries share one model.
@@ -16,6 +16,7 @@ const ROLE_NOTES = {
   recent_notes_tidy: "整理记忆书签",
   receipt_judge: "每晚补判 TA 用到了哪些记忆",
   image_description: "把图片转成文字记下，要选能识图的模型",
+  sentinel: "参考最近两轮对话，补全这一轮用来搜记忆的话",
   keyword: "从你的话里找出搜记忆用的词",
   final_rerank: "从搜到的记忆里挑出这一轮要用的",
 };

@@ -2,7 +2,7 @@ import {coreMemoryPage, memosPage} from "./memos.js?v=41";
 import {importsPage} from "./imports.js?v=80";
 import {readPersonaFile} from "./persona-file.js?v=1";
 import {MANUAL} from "./manual.js?v=5";
-import {modelSettingsPage} from "./model-settings.js?v=14";
+import {modelSettingsPage} from "./model-settings.js?v=15";
 
 const basePath = new URL(import.meta.url).pathname.replace(
   /\/static\/app\.js$/,
@@ -135,6 +135,7 @@ const SETTINGS_GROUPS = [
     "set-import": ["导入", "BRING YOUR MEMORIES"],
     "set-review": ["自动入库", "AUTO APPROVAL"],
     "set-bookmarks": ["记忆书签", "BOOKMARKS"],
+    "set-sentinel": ["哨兵", "RECALL SENTINEL"],
     "set-manual": ["记忆说明书", "MEMORY GUIDE"],
   }],
 ];
@@ -145,7 +146,7 @@ const FROM_OVERVIEW = OVERVIEW_PAGES;
 const FROM_SETTINGS = [...Object.keys(SETTINGS_PAGES), "imports"];
 const pageCache = new Map();
 let pageDataRevision = 0;
-const configurationViews = ["settings", "set-together", "set-people", "set-persona", "set-review", "set-bookmarks", "core-memory"];
+const configurationViews = ["settings", "set-together", "set-people", "set-persona", "set-review", "set-bookmarks", "set-sentinel", "core-memory"];
 const configurationPages = [...configurationViews, "overview", "memories", "review", "imports"];
 const reviewPages = ["review", "overview", "memories"];
 const affectedPages = {
@@ -154,6 +155,7 @@ const affectedPages = {
   persona: configurationPages,
   "auto-approval": configurationPages,
   "period-notes": [...configurationPages, "bookmarks"],
+  sentinel: configurationPages,
   "core-memory": configurationPages,
   drafts: reviewPages,
   "topic-summaries": reviewPages,
@@ -1756,6 +1758,28 @@ function recallAdvice(step) {
   }
   return ` <a href="${pageURL("set-models")}" data-go="set-models">去模型配置</a>`;
 }
+function sentinelDetail(sentinel) {
+  if (!sentinel) return "";
+  const reasons = {
+    empty: "空消息，跳过哨兵",
+    missing_model: "未配置哨兵模型，使用原话",
+    emoji_or_punctuation: "只有表情或标点，跳过哨兵",
+    small_talk: "简短应答或问候，跳过哨兵",
+    address_only: "只有称呼，跳过哨兵和关键词检索",
+    unchanged_no_keywords: "保留原话，哨兵未给出关键词",
+    timeout: "哨兵超时，使用原话",
+    prompt_unavailable: "哨兵提示词读取失败，使用原话",
+    history_error: "最近两轮原话读取失败，使用原话",
+    request_error: "哨兵请求失败，使用原话",
+    content_filtered: "哨兵模型拦截了内容，使用原话",
+    model_mismatch: "哨兵实际返回的模型和配置不符，使用原话",
+    incomplete_response: "哨兵回复不完整，使用原话",
+    invalid_response: "哨兵回复格式不合格，使用原话",
+  };
+  const reason = reasons[sentinel.reason];
+  return `<p class="conversation-body"><strong>检索句</strong> ${esc(sentinel.query)}</p>${reason ? `<p class="meta">${esc(reason)}</p>` : ""}`;
+}
+
 function recallProblems(errors) {
   return Object.entries(errors || {}).map(([step, code]) => {
     const text = `${RECALL_STEPS[step] || "检索"}失败：${recallReason(code, step)}`;
@@ -1801,14 +1825,15 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     const assistant = turn.messages.filter(m =>
       m.role === "assistant" && (m.display_text ?? bodyText(m.content_parts)).trim()
     ).pop();
+    const sentinelMessage = turn.has_sentinel && (assistant || turn.messages.find(m => m.role === "user"));
     const incomplete = turn.generation_state === "incomplete" || turn.messages.some(m => m.content_state === "incomplete");
     const incompleteMessage = incomplete ? assistant || turn.messages.find(m => m.role === "user") : null;
     const usage = assistant ? tokenUsageHTML(turn.requests || []) : "";
     const events = turn.messages.map((m, index) => {
       const ai = m.role === "assistant";
       const body = turn.content_deleted_at ? "原文已删除" : (m.display_text ?? bodyText(m.content_parts));
-      const recall = ai && turn.recall_count > 0
-        ? `<details class="conversation-recall" data-turn="${turn.id}" data-request="${m.request_id}"><summary>本轮召回 ${turn.recall_count} 张记忆</summary><div class="recall-detail"></div></details>`
+      const recall = (ai && turn.recall_count > 0) || m === sentinelMessage
+        ? `<details class="conversation-recall" data-turn="${turn.id}" data-request="${m.request_id}"><summary>${turn.recall_count ? `本轮召回 ${turn.recall_count} 张记忆` : "本轮召回信息"}</summary><div class="recall-detail"></div></details>`
         : "";
       const progress = turn.summary_progress;
       const meta = m === assistant
@@ -1860,6 +1885,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
           return `<div class="recalled-card"><h3>${esc(card.title || "未命名卡片")}<span class="receipt-label">${receiptLabel(receipt, card.memory_id)}</span></h3><p>${esc(card.content)}</p>${sources}</div>`;
         }).join("");
         target.innerHTML = `<p class="meta">${esc(snapshot.status === "timeout" && snapshot.cards?.length ? "召回超时，已用来得及找到的记忆" : recallStatus[snapshot.status] || "未记录召回")}</p>${problems ? `<p class="meta recall-problems">${problems}</p>` : ""}${cards || '<p class="muted">本轮没有注入卡片。</p>'}`;
+        target.insertAdjacentHTML("afterbegin", sentinelDetail(snapshot.sentinel));
         wireGo(target);
         detail.dataset.loaded = "1";
       } catch (error) {
@@ -2235,6 +2261,11 @@ function settingContent(page, config) {
       <label class="check" for="period-notes">
       <input id="period-notes" type="checkbox" name="period_notes_enabled" ${config.period_notes_enabled ? "checked" : ""}>记录月经周期</label>
       <p class="muted">关闭后，记忆书签不再显示这个分区，TA 也不会再往里记；已记下的内容会保留。</p>${saveStatusHTML()}</form>`;
+    case "set-sentinel":
+      return `<form id="sentinel-form">
+      <label class="check" for="sentinel-enabled"><input id="sentinel-enabled" type="checkbox" name="enabled" ${config.sentinel.enabled ? "checked" : ""}>开启哨兵</label>
+      <p class="muted">先在<a href="${pageURL("set-models")}" data-go="set-models">模型配置</a>的后台工作模型里选好哨兵模型。开启后，它会读取最近两轮原话，补全这一轮的检索句。</p>
+      <label for="sentinel-names">叫法对照<textarea id="sentinel-names" name="names" rows="4" placeholder="可以留空。也可以写人、宠物、植物、地方或物品的叫法，例如：团团是我家的猫。">${esc(config.sentinel.names)}</textarea></label>${saveStatusHTML()}</form>`;
   }
 }
 
@@ -2305,6 +2336,14 @@ async function settingPage(main, page, epoch, read) {
     case "set-bookmarks": {
       const form = $("#period-notes-form", main);
       autosaveSetting(form, "/period-notes", "period_notes_enabled", () => form.elements.period_notes_enabled.checked);
+      break;
+    }
+    case "set-sentinel": {
+      const form = $("#sentinel-form", main);
+      autosaveSetting(form, "/sentinel", "sentinel", () => ({
+        enabled: form.elements.enabled.checked, names: form.elements.names.value.trim(),
+      }));
+      wireGo(main);
       break;
     }
   }

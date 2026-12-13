@@ -8,6 +8,8 @@ from memory_core.conversations.conversation_rounds import DEFAULT_TURN_TIMEOUT_S
 from memory_core.models.model_config import DEFAULT_EXTRACTION_TIMEOUT_SECONDS, ModelRole, RecallModelsConfig
 from .models.role_config import embedding_borrows_upstream
 
+DEFAULT_RECALL_TIMEOUT_SECONDS = 20
+
 @dataclass(frozen=True)
 class WebSettings:
     dsn: str
@@ -20,7 +22,7 @@ class WebSettings:
     upstream_base_url: str | None = None
     upstream_api_key: str | None = field(default=None, repr=False)
     turn_timeout_seconds: int = DEFAULT_TURN_TIMEOUT_SECONDS
-    recall_timeout_seconds: float = 8
+    recall_timeout_seconds: float = DEFAULT_RECALL_TIMEOUT_SECONDS
     previous_day_messages: int = 4
     summary_model: str | None = None
     summary_backup_model: str | None = None
@@ -197,7 +199,7 @@ class WebSettings:
         except ValueError:
             raise ValueError('MEMORY_PROXY_TURN_TIMEOUT_SECONDS 必须是正整数') from None
         try:
-            recall_timeout = float(os.environ.get('MEMORY_PROXY_RECALL_TIMEOUT_SECONDS', '8'))
+            recall_timeout = float(os.environ.get('MEMORY_PROXY_RECALL_TIMEOUT_SECONDS', DEFAULT_RECALL_TIMEOUT_SECONDS))
             previous_messages = int(os.environ.get('MEMORY_PROXY_PREVIOUS_DAY_MESSAGES', '4'))
         except ValueError:
             raise ValueError('召回总时限或前日原话条数格式无效') from None

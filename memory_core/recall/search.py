@@ -128,8 +128,8 @@ class ThreeRouteSearch:
         self.include_archived = include_archived
         self.route_options = dict(limit=candidate_limit, item_kind=item_kind, include_archived=include_archived)
 
-    def _keyword_hits(self, query):
-        text, terms = keyword_query(query, self.policy["ignored_terms"])
+    def _keyword_hits(self, query, keyword_terms):
+        text, terms = keyword_query(query, self.policy["ignored_terms"], keyword_terms=keyword_terms)
         rows = self.store.search_keywords(text, **self.route_options)
         hits = {r['memory_id']: _make_route_hit(
             r['memory_id'], r['raw_score'], 'keyword', r['keyword_reason'], r['keyword_source'],
@@ -141,9 +141,9 @@ class ThreeRouteSearch:
         ) for r in rows}
         return hits
 
-    def _seeds(self, query, vector):
-        text, terms = keyword_query(query, self.policy["ignored_terms"])
-        rows = self.store.search_keywords(text, **self.route_options)
+    def _seeds(self, query, vector, keyword_terms=None):
+        text, terms = keyword_query(query, self.policy["ignored_terms"], keyword_terms=keyword_terms)
+        rows = [] if keyword_terms == [] else self.store.search_keywords(text, **self.route_options)
         blocked = set(self.policy['blocked_seed_entity_ids'])
         entities, topics = [], []
         debug = {'keyword_query': text, 'keyword_terms': terms, 'keyword_entity_ids': [],
@@ -182,16 +182,16 @@ class ThreeRouteSearch:
         debug['selected_entity_ids'] = entities[:10]
         return entities[:10], topics[:10], debug
 
-    def search(self, query, *, embedder, cleaner, diagnostics=None, check_time=None):
+    def search(self, query, *, embedder, cleaner, diagnostics=None, check_time=None, keyword_terms=None):
         if not isinstance(query, str):
             raise ValueError('查询必须为字符串')
         # Each call owns its policy snapshot. Avoid shared mutable request state.
         request = ThreeRouteSearch(self.store, self.settings, item_kind=self.item_kind,
                                    include_archived=self.include_archived, candidate_limit=self.candidate_limit)
         request.policy = self.store.policy()
-        return request._search(query, embedder, cleaner, diagnostics, check_time)
+        return request._search(query, embedder, cleaner, diagnostics, check_time, keyword_terms)
 
-    def _search(self, query, embedder, cleaner, diagnostics, check_time):
+    def _search(self, query, embedder, cleaner, diagnostics, check_time, keyword_terms):
         stats = diagnostics if diagnostics is not None else {}
         stats.update(status='empty', routes={}, errors={}, policy_revision=self.policy['revision'])
         if not query.strip():
@@ -214,8 +214,16 @@ class ThreeRouteSearch:
 
         if check_time is not None:
             check_time()
-        cleaned = clean_query(query, self.policy, cleaner, stats)
-        kw = attempt('keyword', lambda: self._keyword_hits(cleaned), {})
+        if keyword_terms is None:
+            cleaned = clean_query(query, self.policy, cleaner, stats)
+        else:
+            cleaned = query
+            stats['cleaning'] = 'sentinel' if keyword_terms else 'skipped'
+        if keyword_terms == []:
+            kw = {}
+            stats['routes']['keyword'] = 'skipped'
+        else:
+            kw = attempt('keyword', lambda: self._keyword_hits(cleaned, keyword_terms), {})
         def embedding():
             result = embed_for(embedder, query, purpose="query")
             self.store._vector(result)
@@ -229,7 +237,7 @@ class ThreeRouteSearch:
                     for r in self.store.search_vectors(vector, **self.route_options)}
             vec = attempt('vector', vector_hits, {})
             if self.settings.graph_enabled:
-                seeds = attempt('graph_seeds', lambda: self._seeds(cleaned, vector), None)
+                seeds = attempt('graph_seeds', lambda: self._seeds(cleaned, vector, keyword_terms), None)
                 if seeds is not None:
                     entity_ids, topic_ids, seed_debug = seeds
                     stats['graph_seeds'] = seed_debug

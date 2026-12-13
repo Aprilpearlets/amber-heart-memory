@@ -68,7 +68,7 @@ class RecallService:
         return cls(SearchStore.from_env(space_id), RecallSettings.from_env())
 
     def recall(self, query, *, embedder, cleaner, reranker, selector, messages=(), rerank=True,
-               check_time=None, on_progress=None):
+               check_time=None, on_progress=None, sentinel=None):
         if type(rerank) is not bool:
             raise ValueError('精排开关必须为布尔值')
         stats = {}
@@ -83,8 +83,19 @@ class RecallService:
                     rows = _finalize_slots(rows, ranked, coarse, child_map)
                 on_progress(rows, result)
 
+        search_query = query
+        keyword_terms = None
+        ranking_query = query
+        if sentinel is not None:
+            search_query = sentinel['query']
+            keyword_terms = sentinel['keywords'] or None
+            if sentinel['reason'] == 'address_only':
+                keyword_terms = []
+            if search_query != query:
+                ranking_query = f'检索句：{search_query}\n用户原话（保留语气和态度）：{query}'
         coarse = ThreeRouteSearch(self.store,self.settings).search(
-            query, embedder=embedder, cleaner=cleaner, diagnostics=stats, check_time=check_time)
+            search_query, embedder=embedder, cleaner=cleaner, diagnostics=stats,
+            check_time=check_time, keyword_terms=keyword_terms)
         # A deadline during parent lookup can still use independent cards.
         independent = [row for row in coarse if row['archive_reason'] is None and row['parent_reflection_id'] is None]
         checkpoint(independent[:5])
@@ -109,15 +120,17 @@ class RecallService:
             result['ordering_stats'] = result['selection_stats'] = {'skipped':True,'reason':'disabled'}
             stats['rerank_context']['reason'] = 'rerank_disabled'
         else:
-            llm_query = query
-            if self.settings.full_list_enabled:
+            llm_query = ranking_query
+            if sentinel is not None:
+                stats['rerank_context'].update(enabled=False, reason='sentinel_enabled')
+            elif self.settings.full_list_enabled:
                 debug = stats.get('graph_seeds',{})
                 keyword_ids = debug.get('keyword_entity_ids_before_filter',debug.get('keyword_entity_ids'))
                 llm_query, context = self.tail_context.build(query,messages,policy,self.settings,keyword_ids)
                 stats['rerank_context'] = dict(enabled=True,**context)
                 if check_time is not None:
                     check_time()
-            ordered, order_stats = order_candidates(query,candidates,reranker,full_list=self.settings.full_list_enabled)
+            ordered, order_stats = order_candidates(ranking_query,candidates,reranker,full_list=self.settings.full_list_enabled)
             result['ordering_stats'] = order_stats
             if order_stats.get('error'):
                 stats['errors']['document_rerank'] = order_stats['error']

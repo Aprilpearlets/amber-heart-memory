@@ -15,13 +15,17 @@ ROLE_LABELS = {
     "topic_summary": "主题总结",
     "recent_notes_tidy": "书签整理",
     "image_description": "图片描述",
+    "sentinel": "哨兵模型",
 }
 BACKUP_ROLES = {"summary", "diary", "image_description"}
+WEB_ONLY_ROLES = {"sentinel"}
 EMPTY_ROLE = ModelRole()
 MAX_CHAT_MODEL_ID_LENGTH = 256
 
 
 def legacy_role_models(settings, name):
+    if name in WEB_ONLY_ROLES:
+        return EMPTY_ROLE, EMPTY_ROLE
     if name == "keyword":
         primary = settings.recall_models.cleaner
     elif name == "final_rerank":
@@ -51,7 +55,7 @@ def embedding_borrows_upstream(embedding):
 def removable_model_env(embedding):
     """Use the unresolved embedding role after the initial database import."""
     suffixes = ("MODEL", "BASE_URL", "API_KEY")
-    names = [f"MEMORY_{name.upper()}_{suffix}" for name in ROLE_LABELS for suffix in suffixes]
+    names = [f"MEMORY_{name.upper()}_{suffix}" for name in ROLE_LABELS if name not in WEB_ONLY_ROLES for suffix in suffixes]
     names.extend(f"MEMORY_{name.upper()}_BACKUP_MODEL" for name in ROLE_LABELS if name in BACKUP_ROLES)
     if not embedding_borrows_upstream(embedding):
         names.extend(("MEMORY_UPSTREAM_BASE_URL", "MEMORY_UPSTREAM_API_KEY"))

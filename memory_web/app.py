@@ -157,6 +157,16 @@ class PeriodNotesPatch(Body):
     period_notes_enabled: StrictBool
 
 
+class SentinelSettings(Body):
+    enabled: StrictBool
+    names: StrictStr
+
+
+class SentinelPatch(Body):
+    expected_revision: Annotated[StrictInt, Field(gt=0)]
+    sentinel: SentinelSettings
+
+
 class RevisionedTextPatch(Body):
     expected_revision: Annotated[StrictInt, Field(gt=0)]
     content: Annotated[StrictStr, Field(min_length=1, max_length=100000)]
@@ -601,6 +611,17 @@ def create_app(
             space,
             expected_revision=body.expected_revision,
             enabled=body.period_notes_enabled,
+        )
+        return catalog.configuration(space)
+
+    @app.patch("/api/spaces/{space}/sentinel")
+    def update_sentinel(space: str, body: SentinelPatch):
+        require_space(space)
+        config.set_recall_sentinel(
+            space,
+            expected_revision=body.expected_revision,
+            enabled=body.sentinel.enabled,
+            names=body.sentinel.names,
         )
         return catalog.configuration(space)
 
