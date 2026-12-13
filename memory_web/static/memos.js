@@ -56,7 +56,7 @@ export async function coreMemoryPage(main, {api, read, url, esc, state, epoch, f
   const $ = (selector, parent = main) => parent.querySelector(selector);
   // Reads like a page: the text grows with its content instead of scrolling inside a box,
   // and the count/save line stays in view while a long text is scrolled.
-  main.innerHTML = `<section class="memo-core"><form id="core-form" class="card"><div class="core-head"><span class="meta" id="core-count"></span><span class="core-status">${saveStatusHTML()}<span class="edit-hint">点击空白处可编辑</span></span></div><label class="sr-only" for="core-memory">核心记忆正文</label><textarea id="core-memory" name="core_memory" rows="1" placeholder="那些始终想让 TA 记得的事…">${esc(config.core_memory)}</textarea></form></section>`;
+  main.innerHTML = `<section class="memo-core"><p class="muted" id="core-memory-help">每晚整理记忆卡和写日记也会参考这里。如果你之前把关于自己的事写在聊天 App 的提示词或记忆里，可以搬到这里。</p><form id="core-form" class="card"><div class="core-head"><span class="meta" id="core-count"></span><span class="core-status">${saveStatusHTML()}<span class="edit-hint">点击空白处可编辑</span></span></div><label class="sr-only" for="core-memory">核心记忆正文</label><textarea id="core-memory" name="core_memory" aria-describedby="core-memory-help" rows="1" placeholder="那些始终想让 TA 记得的事…">${esc(config.core_memory)}</textarea></form></section>`;
   const core = $('#core-form'), input = $('#core-memory');
   function coreCount() {
     const size = Array.from(input.value).length;

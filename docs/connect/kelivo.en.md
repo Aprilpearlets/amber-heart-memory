@@ -16,7 +16,7 @@ The admin web app has the same guide under "Settings → Access keys" (设置 �
 
 1. Create a new assistant and open its page.
 2. Basic settings (基础设置): set the context message count (上下文消息数量) to 4. Don't turn it off — off means unlimited, and requests grow over a long chat until they may fail.
-3. Prompt (提示词): if Amber Heart has a persona, this system prompt has no effect and can stay empty. "Append current time" (追加当前时间) isn't needed; Amber Heart adds the current time every turn.
+3. Prompt (提示词): set it in Amber Heart under “Settings → Persona” (设置 → 人设). Leave “Append current time” (追加当前时间) off. Amber Heart adds the current time every turn.
 4. Memory (记忆): turn off both "Use long-term memory" (使用长期记忆) and "Allow recalling past conversations" (允许回忆过去对话). With these off, Kelivo's own memory and conversation summaries don't run, so the "Memory" settings and the "Summary model" under default models can be left alone.
 5. In a chat, tap the model name under the title at the top and choose a model under Amber Heart.
 
@@ -40,7 +40,7 @@ Leave other settings at their defaults.
 
 - In Kelivo, enter only Amber Heart's access key. Model API keys are entered only when installing Amber Heart; don't put them directly into Kelivo, or chats bypass Amber Heart and are neither recorded nor recalled.
 - Turn off Kelivo's own memory and conversation summaries, and leave memory to Amber Heart.
-- If Amber Heart has a persona, it replaces Kelivo's system prompt, character cards and lorebooks.
+- Be sure to set your companion’s persona in Amber Heart under “Settings → Persona” (设置 → 人设). Amber Heart uses it when organizing memory cards and writing diaries each night. It replaces the system prompt sent by Kelivo, including any character-card text sent in that prompt. Turn off Kelivo’s World Books. Amber Heart rebuilds the history before the current message. An entry at depth 0 can be mistaken for the current message.
 - Starting a new chat in Kelivo does not clear the chats Amber Heart has stored; your companion still remembers what you talked about recently. To make it forget some rounds, open the Records page in the Amber Heart admin site, tap Delete in the top right and tick the rounds to remove.
 
 ## Can't connect?

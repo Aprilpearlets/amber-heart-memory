@@ -1,7 +1,7 @@
-import {coreMemoryPage, memosPage} from "./memos.js?v=40";
+import {coreMemoryPage, memosPage} from "./memos.js?v=41";
 import {importsPage} from "./imports.js?v=80";
 import {readPersonaFile} from "./persona-file.js?v=1";
-import {MANUAL} from "./manual.js?v=2";
+import {MANUAL} from "./manual.js?v=3";
 import {modelSettingsPage} from "./model-settings.js?v=14";
 
 const basePath = new URL(import.meta.url).pathname.replace(
@@ -813,7 +813,10 @@ async function overviewPage(main, epoch, read, fresh) {
   }
   autoPopup(update);
   // A recall step that keeps failing for a reason the user can fix (B, 2026-11-29).
-  if (data.recall_problems?.length) $(".callout.calm", main)?.remove();
+  if (!data.has_persona || data.recall_problems?.length) $(".callout.calm", main)?.remove();
+  if (!data.has_persona) {
+    $(".today-status", main).insertAdjacentHTML("beforebegin", `<p class="today-alert persona-alert">还没填写 TA 的人设。<a href="${pageURL("set-persona")}" data-go="set-persona">去填写</a></p>`);
+  }
   for (const problem of data.recall_problems || []) {
     const text = `${RECALL_STEPS[problem.step] || "检索"}的模型最近一直失败：${recallReason(problem.code, problem.step)}`;
     $(".today-status", main).insertAdjacentHTML("beforebegin", `<p class="today-alert recall-alert">${esc(text)}${recallAdvice(problem.step)}</p>`);
@@ -864,20 +867,13 @@ async function overviewPage(main, epoch, read, fresh) {
     };
   });
   wireGo(main);
-  void onboardingCard(main, epoch);
+  void onboardingCard(main, epoch, data.has_persona);
 }
-// "开始使用" card: shown on a new space until a key exists and the first chat has come
-// through the proxy, or until dismissed. Once done it is remembered, so no extra requests.
-async function onboardingCard(main, epoch) {
+async function onboardingCard(main, epoch, hasPersona) {
   const storageKey = `amber-onboarding-done:${state.space}`;
-  try {
-    if (localStorage.getItem(storageKey)) return;
-  } catch {
-    // Storage can be unavailable; the card then simply checks again next time.
-  }
-  const remember = () => {
-    try { localStorage.setItem(storageKey, "1"); } catch { /* ignore */ }
-  };
+  const saved = stored(storageKey);
+  // Older versions marked completion before checking persona.
+  if (saved === "dismissed" || (saved === "1" && hasPersona)) return;
   let key, conversations;
   try {
     const notifyAuth = () => epoch === state.epoch;
@@ -890,18 +886,18 @@ async function onboardingCard(main, epoch) {
   if (epoch !== state.epoch || !main.isConnected) return;
   const hasKey = !!key.key;
   const connected = conversations.total > 0;
-  if (hasKey && connected) {
-    remember();
+  if (hasKey && connected && hasPersona) {
+    store(storageKey, "1");
     return;
   }
   const go = (page, text) => `<a href="${pageURL(page)}" data-go="${page}">${text}</a>`;
-  $(".overview-entries", main).insertAdjacentHTML("afterend", `<section class="onboarding card" aria-labelledby="onboarding-title"><div class="onboarding-head"><h2 id="onboarding-title">开始使用</h2><button type="button" class="quiet" id="dismiss-onboarding">我知道了</button></div><ol class="onboarding-steps"><li class="done">填写你和 TA 的名字</li><li class="${hasKey ? "done" : ""}">生成访问钥匙${hasKey ? "" : " · " + go("set-key", "去设置")}</li><li class="${connected ? "done" : ""}">在聊天应用里连上记忆库${connected ? "" : `<span class="meta">照接入指南设置好，发一条消息就算完成。</span><a href="#" class="open-connect">看接入指南</a>`}</li></ol><p class="onboarding-optional meta">可选：${go("set-models", "换模型")} · ${go("set-persona", "写人设")} · ${go("set-import", "导入以前的记忆")} · ${go("set-manual", "记忆说明书")}</p></section>`);
+  $(".overview-entries", main).insertAdjacentHTML("afterend", `<section class="onboarding card" aria-labelledby="onboarding-title"><div class="onboarding-head"><h2 id="onboarding-title">开始使用</h2><button type="button" class="quiet" id="dismiss-onboarding">我知道了</button></div><ol class="onboarding-steps"><li class="done">填写你和 TA 的名字</li><li class="${hasPersona ? "done" : ""}">填写 TA 的人设${hasPersona ? "" : " · " + go("set-persona", "去填写")}</li><li class="${hasKey ? "done" : ""}">生成访问钥匙${hasKey ? "" : " · " + go("set-key", "去设置")}</li><li class="${connected ? "done" : ""}">在聊天应用里连上记忆库${connected ? "" : `<span class="meta">照接入指南设置好，发一条消息就算完成。</span><a href="#" class="open-connect">看接入指南</a>`}</li></ol><p class="onboarding-optional meta">可选：${go("set-models", "换模型")} · ${go("set-import", "导入以前的记忆")} · ${go("set-manual", "记忆说明书")}</p></section>`);
   const card = $(".onboarding", main);
   wireGo(card);
   const connect = $(".open-connect", card);
   if (connect) connect.onclick = (event) => { event.preventDefault(); openConnectGuide(); };
   $("#dismiss-onboarding", card).onclick = () => {
-    remember();
+    store(storageKey, "dismissed");
     card.remove();
   };
 }
@@ -947,7 +943,7 @@ function connectSteps(app, v) {
     ["二、新建助手", [
       "新建一个助手，进入助手页",
       "基础设置：上下文消息数量设为 4（不要关闭，关闭就是无限制，聊久了请求会越来越大，可能报错）",
-      "提示词：琥珀之心填了人设的话，这里的系统提示词不会生效，可以留空；“追加当前时间”不用开，琥珀之心每轮会自己带上当前时间",
+      "提示词：请在琥珀之心的“设置 → 人设”填写。“追加当前时间”不用开，琥珀之心每轮会自己带上当前时间。",
       "记忆：“使用长期记忆”和“允许回忆过去对话”都关掉。关掉以后，Kelivo 自己的记忆和对话摘要都不会运行，设置里的“记忆”和默认模型里的“摘要模型”就不用管了。",
       "聊天时点顶部标题下面的模型名，选琥珀之心下面的模型",
     ], "其他设置保持默认就行。"],
@@ -996,11 +992,13 @@ function connectSteps(app, v) {
 function connectNotes(app) {
   const name = app === "kelivo" ? "Kelivo" : "Operit";
   const own = app === "kelivo" ? "Kelivo 自带的记忆、对话摘要" : "Operit 自带的记忆、对话总结";
-  const prompts = app === "kelivo" ? "系统提示词、角色卡和世界书" : "系统提示词和角色卡";
+  const personaNote = app === "kelivo"
+    ? "它会替换 Kelivo 发来的系统提示词，包括角色卡里随提示词发送的内容。请关闭 Kelivo 的世界书。放在本轮消息前的条目不会作为聊天上下文使用，“指定深度”设为 0 的条目则可能被当成本轮消息。"
+    : "它会替换 Operit 发来的系统提示词，包括合并在其中的角色卡提示词。";
   return `<h3>注意</h3><ul>
 <li>${name} 里填琥珀之心的访问钥匙。模型平台的 API Key 在琥珀之心的“设置 → 模型配置”里管理。</li>
 <li>${own}都要关掉，记忆交给琥珀之心。</li>
-<li>琥珀之心填了人设，会替换 ${name} 里的${prompts}。</li>
+<li>请务必在琥珀之心的“设置 → 人设”填写 TA 的人设。每晚整理记忆卡和写日记也会参考它。${personaNote}</li>
 <li>在 ${name} 里开新对话，琥珀之心记下的聊天不会清空，TA 仍记得最近聊过的内容。想让 TA 忘掉某几轮，到“记录”页点右上角的“删除”，勾选后删掉。</li></ul>
 <h3>连不上怎么办</h3><ul>
 <li>提示 401：访问钥匙没复制全，或者已经作废，回这里重新复制。</li>
@@ -2033,13 +2031,13 @@ function settingContent(page, config) {
       return `<p class="muted">让 TA 主动查记忆、记书签。这里使用的就是“访问钥匙”一栏里的同一把钥匙。</p>
       <div id="mcp-content"></div>`;
     case "set-persona":
-      return `<p class="muted">写在这里的内容会替换聊天应用里的系统提示词（包括世界书）；不写就用聊天应用自己的。修改从下一轮对话生效。</p>
+      return `<p class="muted">修改从下一轮对话生效。</p>
       <form id="persona-form">
       <div class="persona-import">
       <button type="button" class="quiet" id="import-persona" aria-describedby="persona-formats">从文件导入</button><span class="muted" id="persona-formats">支持 .txt、.md、.docx</span>
       <input type="file" id="persona-file" hidden></div>
-      <p class="hint" id="persona-active" ${(config.persona || "").trim() ? "" : "hidden"}>现在聊天应用里的系统提示词、角色卡和世界书都不会生效。想用聊天应用自己的，把这里清空就行。</p>
-      <label for="persona-text"><textarea id="persona-text" aria-label="人设（系统提示词）" name="persona" rows="7" maxlength="100000" placeholder="注意：这里填了就会替换聊天应用里的系统提示词（包括角色卡、世界书），两边都填的话以这里为准；不填就用聊天应用自己的。">${esc(config.persona || "")}</textarea></label>
+      <p class="hint" id="persona-active" ${(config.persona || "").trim() ? "" : "hidden"}>聊天时会用这里的人设替换聊天 App 发来的系统提示词，以这里为准。每晚整理记忆卡和写日记也会参考这里。</p>
+      <label for="persona-text"><textarea id="persona-text" aria-label="人设（系统提示词）" name="persona" rows="7" maxlength="100000" placeholder="这里的人设会替换聊天 App 发来的系统提示词，以这里为准。每晚整理记忆卡和写日记也会参考这里，请务必填写。">${esc(config.persona || "")}</textarea></label>
       <p class="error" id="persona-import-error" role="alert"></p>${saveStatusHTML()}</form>`;
     case "set-import":
       return `<p class="muted">把以前的聊天记录或你自己整理的记忆搬过来，整理成卡片。不导入也可以，从零开始。</p>

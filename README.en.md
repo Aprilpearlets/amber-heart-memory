@@ -307,7 +307,7 @@ To confirm: at the end it shows "完成" (done) and the admin web address; in `d
 
 1. Open `https://memory.yourdomain` in a browser and log in with the admin password you just set. On the first visit the certificate may still be being issued automatically, so it can take a few dozen seconds.
 2. Fill in the names for you and the AI (plus nicknames), choose a topic template (default "恋人", Lovers), and create the space.
-3. Under "Settings → Persona" (设置 → 人设), write the AI's persona (optional; if filled in, it replaces the system prompt in your chat app).
+3. Be sure to set your AI companion’s persona under “Settings → Persona” (设置 → 人设). It replaces the system prompt sent by your chat app. Amber Heart also uses it when organizing memory cards and writing diaries each night.
 4. Under "Settings → Access keys" (设置 → 访问钥匙), generate a key.
 5. Recommended: open the admin web app on your phone and add it to the home screen, so from then on tapping the icon opens it full screen. On iPhone, tap the Share button in Safari → "Add to Home Screen"; on Android, choose "Add to Home screen" or "Install app" in the Chrome menu. You'll need to log in once more when opening it from the home screen.
 
@@ -332,8 +332,8 @@ If you are an AI assistant installing this on a user's behalf:
   Addresses and model names that aren't provided use the recommended values; if no rerank variables are provided, first-stage reranking is skipped.
 - Every step has a "to confirm" check. When something fails, look at `docker compose logs app` first; the most common causes are a wrong key, a wrong model name, or the domain not resolving to this machine.
 - The script can be run repeatedly: when a `.env` already exists, it doesn't overwrite the configuration; it only rebuilds and upgrades.
-- **Do not fill in the persona for the user.** Once the persona has content, it replaces the system prompt, character cards and lorebooks in the user's chat app; left empty, the app's own are used. Let the user decide whether to fill it in.
-- After installing, tell the user that "Settings → Access keys" (设置 → 访问钥匙) in the admin web app has a connection guide (接入指南) with step-by-step setup for Kelivo and Operit; in particular, remind them to turn off the app's own memory and conversation summaries, and that a persona replaces the app's character cards and lorebooks.
+- **Ask the user to write their AI companion’s persona under “Settings → Persona” (设置 → 人设).** It replaces the system prompt sent by their chat app. Amber Heart also uses it when organizing memory cards and writing diaries each night.
+- After installing, point the user to the step-by-step connection guides (接入指南) for Kelivo and Operit under “Settings → Access keys” (设置 → 访问钥匙). Remind them to turn off the app’s built-in memory and conversation summaries.
 - The admin web app's endpoints (such as `/api/spaces/{space}/access-key`) can only be called after the user logs in to the web app, not with the access key; have the user generate and copy the key on the web page.
 - To change settings through the API (persona, core memory, participants and so on), see the [admin API overview](memory_web/README.md#管理接口一览) (in Chinese).
 
@@ -418,7 +418,7 @@ The admin web app has connection guides under "Settings → Access keys" (设置
 
 - Deleting messages or editing earlier messages in the chat app doesn't affect what the AI sees. To redo something, you can only regenerate the last turn, or rewrite the last message and send it again.
 - If you switch back to an older reply version in the app, the AI still remembers the last generated version.
-- When a persona is set in the memory server, it replaces the app's system prompt, and things like the app's lorebooks no longer take effect.
+- Be sure to set the persona in Amber Heart. It replaces the system prompt sent by your chat app. Amber Heart also uses it when organizing memory cards and writing diaries each night.
 - Original chat messages are kept for 30 days and same-day summaries for 15 days, then cleaned up automatically; memory cards, topic summaries and diaries that have already been generated are not affected.
 
 ## Upgrading

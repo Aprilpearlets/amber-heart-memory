@@ -219,6 +219,68 @@ def open_overview_page(page, heading, path):
     expect(page.get_by_role("link", name="返回概览", exact=True)).to_be_visible()
 
 
+def persona_onboarding(page):
+    storage_key = "amber-onboarding-done:sample"
+    access_key = re.compile(r"/api/spaces/sample/access-key$")
+    overview = page.get_by_role("link", name="概览", exact=True)
+    onboarding = page.locator(".onboarding")
+    reminder = page.locator(".today-panel .persona-alert")
+    today = page.locator(".today-panel")
+    config = page.request.get(ORIGIN + "/api/spaces/sample/configuration").json()
+
+    def existing_key(route):
+        route.fulfill(json={"key": "mk_synthetic_onboarding"})
+
+    page.route(access_key, existing_key)
+    try:
+        # A completion marker from before persona was a required step.
+        page.evaluate("key => localStorage.setItem(key, '1')", storage_key)
+        page.reload()
+        expect(onboarding.locator("li.done")).to_have_count(3)
+        step = onboarding.locator("li").filter(has_text="填写 TA 的人设")
+        expect(step).not_to_have_class("done")
+        expect(step.get_by_role("link", name="去填写")).to_be_visible()
+        expect(reminder).to_contain_text("还没填写 TA 的人设")
+
+        open_overview_page(page, "核心记忆", "core-memory")
+        core = page.locator("#core-memory")
+        expect(page.locator("#core-memory-help")).to_contain_text("每晚整理记忆卡和写日记")
+        core.fill("")
+        expect(page.locator("#core-form [role=status]")).to_have_text("已保存")
+        core.blur()
+        page.get_by_role("link", name="返回概览", exact=True).click()
+        expect(page.locator('.overview-entry[data-go="core-memory"] .meta')).to_have_text("0 字")
+        expect(today).not_to_contain_text("核心记忆")
+
+        page.evaluate("key => localStorage.removeItem(key)", storage_key)
+        reminder.get_by_role("link", name="去填写").click()
+        persona = page.locator("#persona-text")
+        persona.fill("你是一位耐心的助手。")
+        expect(page.locator("#persona-form [role=status]")).to_have_text("已保存")
+        persona.blur()
+        overview.click()
+        page.wait_for_function("key => localStorage.getItem(key) === '1'", arg=storage_key)
+        expect(onboarding).to_have_count(0)
+        expect(reminder).to_have_count(0)
+        expect(today).not_to_contain_text("核心记忆")
+
+        page.get_by_role("link", name="设置", exact=True).click()
+        page.locator('[data-go="set-persona"]').click()
+        persona.fill(config["persona"])
+        expect(page.locator("#persona-form [role=status]")).to_have_text("已保存")
+        persona.blur()
+        open_overview_page(page, "核心记忆", "core-memory")
+        core.fill(config["core_memory"])
+        expect(page.locator("#core-form [role=status]")).to_have_text("已保存")
+        core.blur()
+        page.evaluate("key => localStorage.setItem(key, 'dismissed')", storage_key)
+        page.get_by_role("link", name="返回概览", exact=True).click()
+        expect(reminder).to_be_visible()
+        expect(onboarding).to_have_count(0)
+    finally:
+        page.unroute(access_key, existing_key)
+
+
 def diary_pages(page, capture):
     open_overview_page(page, "日记", "diaries")
     expect(page.locator(".diary-row")).to_have_count(2)
@@ -1412,6 +1474,7 @@ def main():
         page.locator(".hero").wait_for()
         page.wait_for_timeout(500)
         expect(page.locator(".onboarding")).to_have_count(0)
+        persona_onboarding(page)
         page.get_by_role("button", name="去审核 →", exact=True).click()
         page.wait_for_url("**/review")
         expect(page.locator("[name=title]")).to_have_value("周末的植物课程")

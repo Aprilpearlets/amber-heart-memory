@@ -232,6 +232,7 @@ class Catalog:
         return dict(
             user=policy["participants"]["user"]["name"],
             assistant=policy["participants"]["assistant"]["name"],
+            has_persona=bool((policy.get("persona") or "").strip()),
             today=today.isoformat(),
             acquaintance_date=met,
             # The acquaintance day itself counts as day 1; a future date has no count yet.
