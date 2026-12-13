@@ -469,6 +469,7 @@ button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding:
 .import-job-head strong { font-size: 13px; font-weight: 500; }
 .import-job progress { display: block; width: 100%; height: 5px; margin: 12px 0 8px; accent-color: var(--pink); }
 .import-job .meta { margin: 6px 0; overflow-wrap: anywhere; }
+.import-job-metrics { display: flex; flex-wrap: wrap; gap: 2px 12px; }
 #import-history > summary { padding: 12px 0; font-size: 13px; cursor: pointer; color: var(--focus); }
 
 .approval-schedule { font-size: 12px; margin: 8px 0 12px; line-height: 1.7; }
@@ -647,11 +648,16 @@ button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding:
 .today .callout { padding: 6px 0; }
 .today .approval-schedule { margin: 2px 0 6px; }
 .today-alert { color: var(--error); font-size: 12px; line-height: 1.7; margin: 6px 0; }
-.today-alert a, .topic-summary-alert a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
-.topic-summary-alert { position: relative; padding-inline-start: 13px; color: var(--ink); font-size: 12px; line-height: 1.7; margin: 6px 0; }
-.topic-summary-alert::before { content: ""; position: absolute; inset-inline-start: 0; inset-block-start: .6em; width: 6px; height: 6px; border-radius: 50%; background: var(--pink); }
+.today-alert a, .topic-summary-alert a, .import-warning a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.topic-summary-alert, .import-warning { position: relative; padding-inline-start: 13px; color: var(--ink); font-size: 12px; line-height: 1.7; margin: 6px 0; }
+.topic-summary-alert::before, .import-warning::before { content: ""; position: absolute; inset-inline-start: 0; inset-block-start: .6em; width: 6px; height: 6px; border-radius: 50%; background: var(--pink); }
 .topic-summary-alert.auto-retry::before { background: var(--ok); }
-.topic-summary-alert a { color: #984f58; }
+.topic-summary-alert a, .import-warning a { color: #984f58; }
+.import-warning a { white-space: nowrap; }
+.import-failures-list > div { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.import-failures-list > div:last-child { padding-bottom: 0; border-bottom: 0; }
+.import-failures-list .meta { margin: 0; overflow-wrap: anywhere; }
+.import-failures-list .import-warning { margin-bottom: 0; }
 .topic-summary-retry { margin: 2px 0 6px; padding-inline-start: 13px; }
 .topic-summary-retry > button { display: inline; min-height: 0; height: auto; margin: 0 0 0 6px; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; color: #984f58; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; cursor: pointer; }
 .topic-summary-retry > button:not(:disabled):hover { background: none; color: #984f58; }

@@ -20,13 +20,16 @@ const errors = {
   import_stopped: "已手动停止，可以随时继续",
   import_selection_failed: "挑选没有完成，重试会从这一步继续。",
   import_structure_failed: "部分卡片整理失败，重试只补未完成的部分。",
+  import_prepare_failed: "这份原材料无法读取。",
+  import_mixed_model_failures: "这份材料中有多张卡片整理失败，失败原因不止一种。",
+  import_credentials: "模型回复包含疑似密钥的内容，系统已拦下。",
 };
 const actionConfirmations = {
   discard: "放弃这次导入？待确认的批次和暂存材料会被删除。",
   end: "结束这次导入？已整理和已收录的卡片会保留，剩下的部分不会再导入。以后可以重新上传同一份文件补导，已导过的部分会自动跳过。",
 };
 
-export async function importsPage(main, {api, read, keepView, url, esc, state, epoch}) {
+export async function importsPage(main, {api, read, keepView, url, esc, state, epoch, recallReason, recallAdvice, popupDialog}) {
   const $ = (selector) => main.querySelector(selector);
   const $$ = (selector) => [...main.querySelectorAll(selector)];
   const live = () => main.isConnected && state.epoch === epoch;
@@ -36,13 +39,66 @@ export async function importsPage(main, {api, read, keepView, url, esc, state, e
   const active = job => job.status === "queued" || job.status === "running";
   const actionPending = new Set();
   const discardedPreviews = new Set();
+  const modelLink = () => recallAdvice("extraction");
+  function failureText(code) {
+    if (errors[code]) return errors[code];
+    if (code?.endsWith("_content_filter")) return `${recallReason(code)}，可换审核宽松的模型。`;
+    if (code?.startsWith("incomplete_")) return "模型的回复没有写完。";
+    if (code?.startsWith("invalid_") || code?.endsWith("_response_too_large")) return "模型回复格式不符合要求。";
+    const reason = recallReason(code);
+    return reason === "出错" ? "这份原材料未处理完，可以重试。已完成的部分会保留。" : reason;
+  }
+  function failureLine(entry) {
+    return `<p class="import-warning">${esc(failureText(entry.error_code))}${entry.model_configuration_required ? modelLink() : ""}</p>`;
+  }
+  const itemLabel = item => {
+    const date = item.business_date || "日期未注明";
+    return item.title === date ? esc(date) : `${esc(date)} · ${esc(item.title)}`;
+  };
+  function openFailures(identifier) {
+    const [dialog, close] = popupDialog("import-failures-dialog", () => {});
+    dialog.setAttribute("aria-labelledby", "import-failures-title");
+    dialog.innerHTML = `<div class="import-job-head"><h2 id="import-failures-title">失败条目</h2>
+      <button type="button" class="quiet" data-close>关闭</button></div>
+      <div class="import-failures-list"></div><p class="meta" role="status"></p>
+      <button type="button" class="quiet" data-more>加载更多</button>`;
+    const list = dialog.querySelector(".import-failures-list");
+    const note = dialog.querySelector("[role=status]");
+    const more = dialog.querySelector("[data-more]");
+    let after = 0;
+    const load = async () => {
+      more.disabled = true;
+      note.textContent = "正在读取…";
+      try {
+        const data = await api(url(`/imports/${identifier}/failures?after_id=${after}`));
+        if (!dialog.isConnected || !live()) return;
+        for (const item of data.items) {
+          list.insertAdjacentHTML("beforeend", `<div><p class="meta">${itemLabel(item)}</p>${failureLine(item)}</div>`);
+        }
+        note.textContent = list.childElementCount ? "" : "目前没有失败条目。";
+        after = data.next_after_id;
+        more.textContent = "加载更多";
+        more.hidden = after === null;
+      } catch (error) {
+        note.textContent = error.message;
+        more.textContent = "重试";
+      } finally {
+        more.disabled = false;
+      }
+    };
+    dialog.querySelector("[data-close]").onclick = close;
+    dialog.onclick = event => { if (event.target.closest("[data-go]")) close(); };
+    more.onclick = load;
+    dialog.showModal();
+    load();
+  }
   main.innerHTML = `<form id="import-upload" class="import-upload"><fieldset>
     <label>从哪里搬来<select id="import-source" name="source">${Object.entries(names).map(([key, name]) => `<option value="${key}">${name}</option>`).join("")}</select></label>
     <div class="import-file-row"><button type="button" id="pick-import-file">选择文件</button><span id="import-file-name" class="muted">未选择文件</span><input id="import-file" type="file" accept=".json,.zip" hidden></div>
     <p id="import-help" class="meta"></p><div id="import-sample" class="import-sample" hidden><p class="meta">示例（把小雨和阿言换成你们的名字）：</p><pre></pre></div><button class="primary" id="upload-preview" type="submit">上传并预览</button>
     <p class="meta">ZIP 会先在本机筛选所需文件，无法筛选时按原包上传。实际上传上限 ${Math.round(config.max_upload_bytes / 1024 / 1024)} MiB，解压后的聊天数据上限 ${config.max_json_bytes / 1024 / 1024 / 1024} GiB。确认后才会调用模型。</p>
     </fieldset></form><p id="import-error" class="error" role="alert"></p>
-    ${config.configured ? "" : '<p class="meta">尚未配置抽卡模型，可以先上传预览。</p>'}
+    <p id="import-model-missing" class="import-warning" ${config.configured ? "hidden" : ""}>没有配置抽卡模型，可以先上传预览。${modelLink()}</p>
     <section id="import-preview" class="import-preview" hidden></section>
     <section class="panel"><div class="panelhead"><h2>导入进度</h2><button type="button" class="quiet" id="refresh-imports">刷新</button></div><div id="import-jobs" aria-live="polite"></div></section>`;
   const showError = (error) => { if (live()) $("#import-error").textContent = error.message; };
@@ -237,9 +293,16 @@ export async function importsPage(main, {api, read, keepView, url, esc, state, e
         else if (seconds < 60) estimate = "预计还需不到 1 分钟";
         else estimate = `预计还需约 ${Math.round(seconds / 60)} 分钟`;
       }
-      const currentItem = job.current ? `<p class="meta">${job.current.status === "failed" ? "失败条目 · " : ""}${esc(job.current.business_date || "日期未注明")} · ${esc(job.current.title)}</p>` : "";
+      const failedItem = job.current?.status === "failed";
+      const currentItem = job.current ? `<p class="meta">${failedItem ? "失败条目 · " : ""}${itemLabel(job.current)}</p>${failedItem ? failureLine(job.current) : ""}` : "";
       const paused = job.status === "failed";
       const stopped = job.error_code === "import_stopped";
+      const sameFailure = failedItem && job.current.error_code === job.error_code;
+      const pauseReason = !paused ? "" : stopped ? `<p class="meta">${errors.import_stopped}</p>`
+        : job.opening_failures ? '<p class="meta">开头 3 份都因同样的原因失败，已暂停导入。</p>' + (sameFailure ? "" : failureLine(job))
+        : (job.model_configuration_required ? '<p class="meta">模型配置有问题，已暂停导入。改好后点「继续处理」。</p>' : "")
+          + (sameFailure ? "" : failureLine(job));
+      const callFailures = job.model_calls_failed ? `（失败 ${job.model_calls_failed} 次）` : "";
       const action = active(job) ? "stop" : (paused || incomplete) ? "retry" : null;
       const actionLabel = active(job) ? "停止" : incomplete ? `重试失败的 ${p.failed} 条` : stopped ? "继续" : "继续处理";
       const canDiscard = config.lifecycle_supported && job.status === "preview";
@@ -248,10 +311,11 @@ export async function importsPage(main, {api, read, keepView, url, esc, state, e
       const actionButton = (kind, name) => `<button class="quiet" type="button" data-import-action="${kind}" ${disabled}>${name}</button>`;
       return `<article class="import-job" data-import-job="${esc(job.id)}">
         <div class="import-job-head"><strong>${names[job.source]}</strong><span class="meta">${esc(job.created_at.slice(0, 16).replace("T", " "))} · ${label}</span></div>
-        ${job.status === "preview" ? '<p class="meta">等待选择范围并确认。</p>' : `<progress max="${Math.max(1, p.total)}" value="${handled}" aria-label="导入进度"></progress><p class="meta">已处理 ${handled} / ${p.total} 份原材料 · 已整理 ${p.structured_cards ?? 0} 张卡 · 失败 ${p.failed} 条 · 已调用模型 ${job.model_calls} 次</p>`}
+        ${job.status === "preview" ? '<p class="meta">等待选择范围并确认。</p>' : `<progress max="${Math.max(1, p.total)}" value="${handled}" aria-label="导入进度"></progress><p class="meta import-job-metrics"><span>已处理 ${handled} / ${p.total} 份原材料 · 已整理 ${p.structured_cards ?? 0} 张卡 · 失败 ${p.failed} 条</span><span>已调用模型 ${job.model_calls} 次${callFailures}</span></p>`}
         ${estimate ? `<p class="meta import-estimate">${estimate}</p>` : ""}
+        ${pauseReason}
         ${currentItem}
-        ${paused ? `<p class="${stopped ? "meta" : "error"}">${errors[job.error_code] || "这份原材料未处理完，可以重试。已完成的部分会保留。"}</p>` : ""}
+        ${p.failed > (failedItem ? 1 : 0) ? '<button type="button" class="quiet" data-import-failures>查看失败条目</button>' : ""}
         ${action ? actionButton(action, actionLabel) : ""}
         ${job.status === "preview" ? `<button type="button" class="quiet" data-import-preview="${esc(job.id)}" ${disabled}>继续预览</button>` : ""}
         ${canDiscard ? actionButton("discard", "放弃") : ""}
@@ -263,6 +327,9 @@ export async function importsPage(main, {api, read, keepView, url, esc, state, e
     $("#import-jobs").innerHTML = config.jobs.length ? currentJobs.map(renderJob).join("") + previous
       : '<p class="empty">还没有导入记录。</p>';
     $$("[data-import-preview]").forEach(button => button.onclick = () => openPreview(button.dataset.importPreview).catch(showError));
+    $$("[data-import-failures]").forEach(button => button.onclick = () => {
+      openFailures(button.closest("[data-import-job]").dataset.importJob);
+    });
     $$("[data-import-action]").forEach(button => button.onclick = async () => {
       const identifier = button.closest("[data-import-job]").dataset.importJob;
       if (actionPending.has(identifier)) return;
@@ -300,6 +367,7 @@ export async function importsPage(main, {api, read, keepView, url, esc, state, e
       if (!live() || request !== listRevision) return;
       keepView();
       config = next;
+      $("#import-model-missing").hidden = config.configured;
       renderJobs();
       scheduleRefresh();
     } catch (error) {

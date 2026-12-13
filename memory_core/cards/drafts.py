@@ -251,9 +251,10 @@ class DraftStore(GraphStore):
     def _model_call(model, prompt, parse, *, retry_transient_http=False):
         if model is None:
             raise ValueError('必须显式提供模型岗位；不会回退到真实模型')
+        extract_parsed = getattr(model, 'extract_parsed', None)
         for attempt in range(2):
             try:
-                return parse(model.extract(prompt))
+                return extract_parsed(prompt, parse) if extract_parsed else parse(model.extract(prompt))
             except CredentialContent:
                 raise
             except (ContractError, TimeoutError):
@@ -266,7 +267,7 @@ class DraftStore(GraphStore):
 
     # Preserve the caller's opt-in keyword as the set of transient HTTP errors expands.
     def extract(self, extraction_id, *, selector, structurer, clock=None, retry_rate_limit=False,
-                model_timeout=DEFAULT_EXTRACTION_TIMEOUT_SECONDS):
+                model_timeout=DEFAULT_EXTRACTION_TIMEOUT_SECONDS, on_model_failure=None):
         with connect(self.dsn) as connection:
             context = context_for(connection, self.space_id)
             extraction = self._extraction(connection, extraction_id)
@@ -289,6 +290,8 @@ class DraftStore(GraphStore):
                 raise
             except Exception as exc:
                 self._selection_error(extraction, exc, supplement=bool(supplement))
+                if on_model_failure:
+                    on_model_failure('selection', exc)
                 return self.extraction(extraction_id)
             with connect(self.dsn) as connection:
                 current = context_for(connection, self.space_id)
@@ -320,7 +323,8 @@ class DraftStore(GraphStore):
                     updated_at=memory_core.format_timestamp(CURRENT_TIMESTAMP) WHERE id=%s AND bot_id=%s''', ('selected' if selected else 'complete',reason,extraction_id,self.space_id))
         futures = [
             _structure_pool.submit(self._structure, draft, structurer, clock=clock,
-                                   retry_transient_http=retry_rate_limit, model_timeout=model_timeout)
+                                   retry_transient_http=retry_rate_limit, model_timeout=model_timeout,
+                                   on_model_failure=on_model_failure)
             for draft in self.extraction(extraction_id)['drafts']
             if draft['status'] in ('structure_pending', 'structure_failed')
         ]
@@ -415,14 +419,15 @@ class DraftStore(GraphStore):
         return current, context, source, prompt
 
     def _structure(self, draft, model, *, clock=None, retry_transient_http=False,
-                   model_timeout=DEFAULT_EXTRACTION_TIMEOUT_SECONDS):
+                   model_timeout=DEFAULT_EXTRACTION_TIMEOUT_SECONDS, on_model_failure=None):
         # The lease covers both attempts, plus the import's shared cooldown.
         # Do not change the review version until there is a result to publish.
         token = uuid4()
         lease_seconds = 2 * model_timeout + (180 if retry_transient_http else 30)
         current, context, source, prompt = self._claim_structure(draft, token, lease_seconds)
         try:
-            result = self._structure_result(current, model, context, source, prompt, retry_transient_http=retry_transient_http)
+            result = self._structure_result(current, model, context, source, prompt,
+                retry_transient_http=retry_transient_http, on_model_failure=on_model_failure)
             self._save_structure(current, token, source, result, clock=clock)
         except Exception:
             # Release our claim promptly on conflicts. If the database is
@@ -433,7 +438,7 @@ class DraftStore(GraphStore):
                     WHERE id=%s AND bot_id=%s AND structure_claim_token=%s''', (current['id'], self.space_id, token))
             raise
 
-    def _structure_result(self, draft, model, context, source, prompt, *, retry_transient_http):
+    def _structure_result(self, draft, model, context, source, prompt, *, retry_transient_http, on_model_failure=None):
         try:
             def parse(raw):
                 value=json_object(raw)
@@ -454,6 +459,8 @@ class DraftStore(GraphStore):
         except (MaterialExpired, RevisionConflict):
             raise
         except Exception as exc:
+            if on_model_failure:
+                on_model_failure('structure', exc)
             return None, 'structure_failed', structure_error(exc)
 
     def _save_structure(self, draft, token, source, result, *, clock):

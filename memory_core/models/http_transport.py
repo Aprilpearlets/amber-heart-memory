@@ -17,6 +17,20 @@ class ModelCallError(RuntimeError):
         self.code = code
 
 
+def fixable_model_reason(code):
+    """Group a stored ModelCallError code into a reason the user can fix."""
+    text = str(code or "")
+    if text.endswith("_model_unconfigured"):
+        return "unconfigured"
+    if text.endswith(("_http_401", "_http_403")):
+        return "auth"
+    if text.endswith("_http_402"):
+        return "balance"
+    if text.endswith("_http_404"):
+        return "not_found"
+    return None
+
+
 def is_content_filter(error):
     """Read protocol markers only; provider messages can contain private input."""
     if not isinstance(error, dict):

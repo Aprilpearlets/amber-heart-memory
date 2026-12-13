@@ -334,9 +334,10 @@ class WebImportTests(DatabaseTestCase):
         identifier, endpoint = self.queue_memories(*materials)
         store = ImportStore(self.app, 'one')
         runner = self.application.state.imports
+        model_paused = Event()
         for _ in range(2):
             item = store.prepare_next(identifier, now=runner.clock())
-            runner._process(store, item, lambda: None)
+            runner._process(store, item, lambda: None, model_paused)
 
         class Embedder:
             def embed(self, text):
@@ -353,7 +354,7 @@ class WebImportTests(DatabaseTestCase):
         self.assertEqual([draft['status'] for draft in kept], ['approved', 'pending'])
         self.server.hook = lambda path, body: (200, dict(choices=[dict(message=dict(content='{}'), finish_reason='stop')]))
         unfinished = store.prepare_next(identifier, now=runner.clock())
-        runner._process(store, unfinished, lambda: None)
+        runner._process(store, unfinished, lambda: None, model_paused)
         self.assertEqual(store.list()[-1]['status'], 'structure_failed')
         self.assertEqual(self.post(endpoint + '/stop').json()['status'], 'failed')
 
@@ -796,6 +797,8 @@ class WebImportTests(DatabaseTestCase):
         self.assertEqual((failed['status'],failed['progress']['failed']),('completed',1))
         self.assertEqual(failed['progress']['structured_cards'],0)
         self.assertEqual(failed['model_calls'],3)
+        self.assertEqual(failed['model_calls_failed'],2)
+        self.assertEqual(failed['current']['error_code'],'extraction_structure_http_503')
         self.post(endpoint+'/retry')
         self.application.state.imports=ImportJobs(self.settings)
         self.drain()
@@ -836,6 +839,128 @@ class WebImportTests(DatabaseTestCase):
                 result = self.http.get(endpoint).json()
                 self.assertEqual((result['status'], result['progress']['failed'], result['model_calls']), ('completed', 0, 4))
                 self.assertEqual(result['progress']['structured_cards'], 1)
+
+    def test_configuration_errors_pause_after_one_call_and_continue_after_fix(self):
+        identifier, endpoint = self.queue_memories('合成前一份。', '合成后一份。')
+        self.application.state.imports = ImportJobs(replace(self.settings, import_concurrency=1))
+        calls = []
+        for attempt, status in enumerate((401, 402, 403, 404), start=1):
+            with self.subTest(status=status):
+                def denied(path, body):
+                    calls.append(self.prompt_material(body)['content'])
+                    return status, {'error': {'message': 'synthetic upstream details MUST_NOT_PERSIST'}}
+
+                self.server.hook = denied
+                self.drain()
+                job = self.http.get(endpoint).json()
+                code = f'extraction_structure_http_{status}'
+                self.assertEqual((job['status'], job['error_code'], job['current']['error_code']), ('failed', code, code))
+                self.assertTrue(job['model_configuration_required'])
+                self.assertTrue(job['current']['model_configuration_required'])
+                self.assertEqual((job['model_calls'], job['model_calls_failed']), (len(calls), len(calls)))
+                self.assertEqual(calls, ['合成前一份。'] * attempt)
+                self.assertEqual(self.post(endpoint + '/retry').json()['status'], 'queued')
+        self.server.hook = self.responses.respond
+        self.drain()
+        job = self.http.get(endpoint).json()
+        self.assertEqual((job['status'], job['progress']['processed'], job['model_calls'], job['model_calls_failed']),
+                         ('completed', 2, 6, 4))
+        with connect(self.app) as c:
+            usage = c.execute('SELECT usage FROM memory_core.import_jobs WHERE id=%s', (identifier,)).fetchone()['usage']
+        self.assertNotIn('MUST_NOT_PERSIST', json.dumps(usage))
+
+    def test_only_three_matching_opening_failures_trigger_the_batch_pause(self):
+        self.application.state.imports = ImportJobs(replace(self.settings, import_concurrency=1))
+        for mixed in (False, True):
+            _, endpoint = self.queue_memories(*(f'合成材料 {mixed} {n}。' for n in range(1, 5)))
+            calls = []
+
+            def respond(path, body):
+                content = self.prompt_material(body)['content']
+                number = int(content[-2])
+                calls.append(number)
+                if number == 4:
+                    return self.responses.respond(path, body)
+                if number == 2 and mixed:
+                    return 200, dict(choices=[dict(message=dict(content='{}'), finish_reason='stop')])
+                if number == 1:
+                    return 403, dict(error=dict(code='content_filter', message='MUST_NOT_PERSIST'))
+                return 200, dict(choices=[dict(message=dict(content=''), finish_reason='content_filter')],
+                                 usage=dict(total_tokens=1))
+
+            self.server.hook = respond
+            self.drain()
+            job = self.http.get(endpoint).json()
+            self.assertEqual(job['progress']['failed'], 3)
+            self.assertEqual(job['current']['error_code'], 'extraction_structure_content_filter')
+            self.assertFalse(job['model_configuration_required'])
+            self.assertFalse(job['current']['model_configuration_required'])
+            self.assertEqual((job['status'], job['opening_failures'], calls),
+                             ('completed', False, [1, 2, 2, 3, 4]) if mixed
+                             else ('failed', True, [1, 2, 3]))
+            self.assertEqual(job['model_calls_failed'], 4 if mixed else 3)
+            failures = self.http.get(endpoint + '/failures').json()
+            self.assertIsNone(failures['next_after_id'])
+            self.assertEqual([item['error_code'] for item in failures['items']], [
+                'extraction_structure_content_filter',
+                'invalid_extraction_structure_response' if mixed else 'extraction_structure_content_filter',
+                'extraction_structure_content_filter',
+            ])
+
+    def test_parallel_workers_wait_for_three_opening_outcomes(self):
+        _, endpoint = self.queue_memories(*(f'合成并行材料 {n}。' for n in range(1, 5)))
+        started, release, later = Event(), Event(), Event()
+
+        def respond(path, body):
+            number = int(self.prompt_material(body)['content'][-2])
+            if number == 3:
+                started.set()
+                if not release.wait(10):
+                    raise AssertionError('test did not release the third call')
+            elif number == 4:
+                later.set()
+            return 200, dict(choices=[dict(message=dict(content=''), finish_reason='content_filter')])
+
+        self.server.hook = respond
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            running = pool.submit(self.application.state.imports.run_once)
+            try:
+                self.assertTrue(started.wait(10))
+                self.assertFalse(later.wait(0.35))
+            finally:
+                release.set()
+            self.assertTrue(running.result(timeout=15))
+        job = self.http.get(endpoint).json()
+        self.assertEqual((job['status'], job['progress']['failed'], job['model_calls']), ('failed', 3, 3))
+        self.assertFalse(later.is_set())
+
+    def test_legacy_item_reads_safe_failure_details_from_its_own_usage(self):
+        identifier, endpoint = self.queue_memories('合成旧条目。')
+        store = ImportStore(self.app, 'one')
+        now = datetime.now(timezone.utc)
+        item = store.prepare_next(identifier, now=now)
+        store.finish_item(item, now=now, error='import_structure_failed')
+        store.record_usage(identifier, dict(item_id=item['id'] + 1, stage='structure',
+                                          state='failed', code='extraction_structure_http_404'), now=now)
+        store.record_usage(identifier, dict(item_id=item['id'], stage='structure',
+                                          state='failed', code='extraction_structure_http_401'), now=now)
+        job = self.http.get(endpoint).json()
+        self.assertEqual(job['current']['error_code'], 'extraction_structure_http_401')
+        self.assertEqual((job['model_calls'], job['model_calls_failed']), (2, 2))
+        result = self.http.get(endpoint + '/failures').json()
+        self.assertEqual(result['items'], [job['current']])
+        self.assertEqual(self.http.get(endpoint + '/failures', params={'after_id': item['id']}).json()['items'], [])
+        self.assertEqual(self.http.get(endpoint.replace('/one/', '/two/') + '/failures').status_code, 400)
+
+    def test_queued_import_with_model_removed_pauses_without_counting_a_call(self):
+        _, endpoint = self.queue_memories('合成排队材料。')
+        runner = ImportJobs(replace(self.settings, extraction_model=None))
+        self.assertTrue(runner.run_once())
+        job = self.http.get(endpoint).json()
+        self.assertEqual((job['status'], job['error_code']), ('failed', 'extraction_model_unconfigured'))
+        self.assertTrue(job['model_configuration_required'])
+        self.assertEqual((job['model_calls'], job['model_calls_failed']), (0, 0))
+        self.assertEqual(self.responses.calls, [])
 
     def test_saves_during_selection_and_structure_do_not_pause_import(self):
         config = SpaceConfiguration(self.owner)
@@ -955,6 +1080,8 @@ class WebImportTests(DatabaseTestCase):
         result=self.http.get(endpoint).json()
         self.assertEqual((result['status'],result['progress']['processed'],result['progress']['failed'],result['model_calls']),
             ('completed',2,1,4))
+        self.assertEqual(result['model_calls_failed'], 2)
+        self.assertEqual(result['current']['error_code'], 'invalid_extraction_structure_response')
         self.assertEqual(calls,[bad,bad,good,'合成最后材料。'])
         self.assertEqual(self.post(endpoint+'/retry').json()['status'],'queued')
         self.drain()

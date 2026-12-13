@@ -1,5 +1,5 @@
 import {coreMemoryPage, memosPage} from "./memos.js?v=41";
-import {importsPage} from "./imports.js?v=80";
+import {importsPage} from "./imports.js?v=81";
 import {readPersonaFile} from "./persona-file.js?v=1";
 import {MANUAL} from "./manual.js?v=7";
 import {MODEL_ROLES_PATH, modelSettingsPage} from "./model-settings.js?v=17";
@@ -742,7 +742,7 @@ function renderPage(main, page, epoch, view, read, fresh, keepView = () => {}) {
     case "conversations": return conversationsPage(main, epoch, read, keepView, view.supplement);
     case "diaries": return diariesPage(main, epoch, read);
     case "summaries": return summariesPage(main, epoch, read);
-    case "imports": return importsPage(main, deps);
+    case "imports": return importsPage(main, {...deps, recallReason, recallAdvice, popupDialog});
     case "bookmarks": return memosPage(main, deps);
     case "core-memory": return coreMemoryPage(main, deps);
     case "settings": return settingsPage(main, false, epoch, read);
@@ -1748,11 +1748,11 @@ function recallReason(code, step) {
   if (text.endsWith("_model_unconfigured")) return "没有配置模型";
   if (/_http_40[13]$/.test(text)) return "密钥不对或没有权限";
   if (/_http_402$/.test(text)) return "余额不足";
-  if (/_http_429$/.test(text)) return "请求太频繁，被平台限流";
+  if (/_http_429$/.test(text)) return "请求太频繁，被模型平台限流";
   if (/_http_404$/.test(text)) return "模型名或地址不对";
   if (/_http_5\d\d$/.test(text)) return "模型平台临时出错";
   if (/timeout/i.test(text)) return "超时";
-  if (text.endsWith("_content_filter")) return "被平台的内容审核拦下";
+  if (text.endsWith("_content_filter")) return "被模型的内容审核拦下";
   return "出错";
 }
 function recallAdvice(step) {

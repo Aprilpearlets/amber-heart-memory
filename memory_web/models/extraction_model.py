@@ -87,6 +87,7 @@ class ExtractionStage:
                     role="extraction_" + self.name,
                     timeout=owner.timeout,
                     transport=owner.transport,
+                    classify_content_filter=True,
                     # Same as the self-hosted extractor: malformed JSON wastes a retry.
                     request_options=json_object_options(role.base_url),
                 )

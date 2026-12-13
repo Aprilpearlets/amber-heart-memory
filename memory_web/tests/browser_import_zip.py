@@ -22,7 +22,8 @@ const api = async (path, {method, file, body} = {}) => {
   return response.json();
 };
 await importsPage(document.querySelector("main"), {api, read: api,
-  keepView() {}, url: path => path, esc: String, state: {epoch: 1}, epoch: 1});
+  keepView() {}, url: path => path, esc: String, state: {epoch: 1}, epoch: 1,
+  recallReason: () => "出错", recallAdvice: () => ' <a href="/set-models">去模型配置</a>'});
 </script>"""
 
 

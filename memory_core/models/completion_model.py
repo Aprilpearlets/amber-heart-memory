@@ -3,7 +3,7 @@
 import asyncio
 from urllib.parse import urlsplit
 
-from .http_transport import ModelCallError as CompletionModelError, post_json
+from .http_transport import ModelCallError as CompletionModelError, is_content_filter, post_json
 
 
 def no_thinking_options(endpoint):
@@ -40,12 +40,14 @@ class CompletionModel:
         role,
         transport=None,
         timeout,
-        request_options=None
+        request_options=None,
+        classify_content_filter=False,
     ):
         self.endpoint, self.key, self.role = endpoint, key, role
         self.models = list(dict.fromkeys(m for m in (model, backup) if m))
         self.transport, self.timeout = transport, timeout
         self.request_options = request_options or {}
+        self.classify_content_filter = classify_content_filter
 
     def validate_content(self, content):
         """Roles can reject unusable text before the next model attempt."""
@@ -91,15 +93,26 @@ class CompletionModel:
                     role=self.role,
                     timeout=self.timeout,
                     transport=self.transport,
+                    classify_content_filter=self.classify_content_filter,
                 )
                 choices = value.get("choices")
                 if not isinstance(choices, list) or len(choices) != 1:
                     raise CompletionModelError("invalid_" + self.role + "_response")
                 choice = choices[0]
-                content = choice.get("message", {}).get("content")
+                message = choice.get("message", {})
+                content = message.get("content")
+                if self.classify_content_filter and (
+                    choice.get("finish_reason") == "content_filter"
+                    or message.get("refusal")
+                    or is_content_filter(choice.get("error"))
+                    or isinstance(content, list) and any(
+                        isinstance(part, dict) and part.get("type") == "refusal" for part in content
+                    )
+                ):
+                    raise CompletionModelError(self.role + "_content_filter")
                 if (
                     choice.get("finish_reason") != "stop"
-                    or choice.get("message", {}).get("refusal")
+                    or message.get("refusal")
                     or not isinstance(content, str)
                     or not content.strip()
                 ):
@@ -125,7 +138,7 @@ class CompletionModel:
             # tokens. Callers may account for metadata without keeping text.
             last_exception.model = model
             last_exception.usage = (
-                value.get("usage") if isinstance(value, dict) else None
+                value.get("usage") if isinstance(value, dict) else getattr(last_exception, "usage", None)
             )
         raise last_exception or CompletionModelError(last_error)
 

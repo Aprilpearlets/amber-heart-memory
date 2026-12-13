@@ -84,6 +84,10 @@ def attach_imports(app, settings, require_space, *, enabled, model=None, clock=N
     def read(space: str, identifier: UUID):
         return store(space).get(identifier,now=jobs.clock())
 
+    @app.get('/api/spaces/{space}/imports/{identifier}/failures')
+    def failed_items(space: str, identifier: UUID, after_id: Annotated[int, Query(ge=0)] = 0):
+        return store(space).failed_items(identifier, after_id=after_id)
+
     @app.post('/api/spaces/{space}/imports/{identifier}/preview')
     def selection(space: str, identifier: UUID, body: ImportSelection):
         return store(space).preview(identifier,**body.model_dump())

@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from memory_core.storage.clock import business_day_label
 from memory_core.storage.db import connect
 from memory_core.conversations.conversation_history import parts_text
+from memory_core.models.http_transport import fixable_model_reason as fixable_recall_reason
 from memory_core.daily.summaries import summarized_turn_ids
 from memory_core.storage.config import Settings as CoreSettings
 from memory_core.cards.review_policy import ApprovalSettings, MANUAL_REVIEW
@@ -102,19 +103,6 @@ def diary_excerpt(head, limit=120):
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-
-def fixable_recall_reason(code):
-    """Group a stored ModelCallError code into a reason the user can fix, or None."""
-    text = str(code or "")
-    if text.endswith("_model_unconfigured"):
-        return "unconfigured"
-    if re.search(r"_http_40[13]$", text):
-        return "auth"
-    if text.endswith("_http_402"):
-        return "balance"
-    if text.endswith("_http_404"):
-        return "not_found"
-    return None
 
 class Catalog:
     def __init__(self, dsn):

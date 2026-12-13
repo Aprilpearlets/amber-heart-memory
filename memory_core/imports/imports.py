@@ -9,6 +9,7 @@ from ..storage.clock import format_timestamp
 from ..storage.db import background_lock, connect
 from ..cards.drafts import DraftStore, ExtractionConfigurationChanged, MaterialExpired, context_digest, context_for
 from ..cards.extraction_contract import material_input
+from ..models.http_transport import fixable_model_reason
 from .import_formats import GROUPED_SOURCES, ImportDay, ImportFormatError, SOURCES
 from .import_preview import preview
 from ..storage.schema import (DEEPSEEK_IMPORT_VERSION, IMPORT_APPROVAL_VERSION, IMPORT_LIFECYCLE_VERSION, IMPORT_PROGRESS_VERSION,
@@ -20,6 +21,33 @@ PAUSE_ERRORS = ('import_configuration_changed', 'import_material_expired')
 IMPORT_APPROVAL_FAILED = 'import_approval_failed'
 IMPORT_ENDED = 'import_ended'
 IMPORT_RUN_LOCK_KEY = 'memory-import-runner'
+
+
+def opening_failure_reason(code):
+    if code:
+        if code.startswith(('invalid_', 'incomplete_')) or code.endswith('_response_too_large'):
+            return 'format'
+        if code.endswith('_content_filter'):
+            return 'content_filter'
+        if code.endswith('_timeout'):
+            return 'timeout'
+    return None
+
+
+def _failure_details(items, usage):
+    legacy_stages = {'import_selection_failed': 'selection', 'import_structure_failed': 'structure'}
+    legacy = {item['id']: legacy_stages[item['error_code']] for item in items if item['error_code'] in legacy_stages}
+    reasons = {}
+    if legacy:
+        for event in usage:
+            identifier = event.get('item_id')
+            if identifier in legacy and legacy[identifier] == event.get('stage'):
+                reasons[identifier] = event.get('code') if event.get('state') == 'failed' else None
+    result = []
+    for item in items:
+        code = reasons.get(item['id']) or item['error_code']
+        result.append(dict(item, error_code=code, model_configuration_required=bool(fixable_model_reason(code))))
+    return result
 
 
 def direct_import_draft_filter(version, *, in_progress=False):
@@ -181,18 +209,31 @@ class ImportStore(DraftStore):
                 now = now if now is not None else datetime.now(timezone.utc)
                 elapsed = max(0, (now - datetime.fromisoformat(job['run_started_at'])).total_seconds())
                 counts['estimated_remaining_seconds'] = elapsed / completed_this_run * remaining
-        active=c.execute('''SELECT title,business_date,status,error_code FROM memory_core.import_items
+        active=c.execute('''SELECT id,title,business_date,status,error_code FROM memory_core.import_items
             WHERE job_id=%s AND bot_id=%s AND selected AND status IN ('running','failed')
             ORDER BY (status='running') DESC,ordinal LIMIT 1''',
             (job['id'],self.space_id)).fetchone()
+        if active and active['status'] == 'failed':
+            active, = _failure_details([active], job['usage'])
+        failed_calls = sum(event.get('state')=='failed' for event in job['usage'])
         # Progress polling needs the aggregate call count, not an ever-growing
         # copy of every billing event in a large historical import.
         visible={key:value for key,value in job.items() if key not in ('usage','run_started_at','run_processed_before')}
-        return dict(visible,progress=dict(counts),current=active)
+        return dict(visible,progress=dict(counts),current=active,model_calls_failed=failed_calls,
+                    model_configuration_required=bool(fixable_model_reason(job['error_code'])),
+                    opening_failures=job['status']=='failed' and bool(opening_failure_reason(job['error_code'])))
 
     def get(self, identifier, *, now=None):
         with connect(self.dsn) as c:
             return self._describe(c,self._job(c,identifier),now=now)
+
+    def failed_items(self, identifier, *, after_id=0):
+        with connect(self.dsn) as c:
+            job = self._job(c, identifier)
+            rows = c.execute('''SELECT id,title,business_date,status,error_code FROM memory_core.import_items
+                WHERE job_id=%s AND bot_id=%s AND selected AND status='failed' AND id>%s
+                ORDER BY id LIMIT 51''', (job['id'],self.space_id,after_id)).fetchall()
+        return dict(items=_failure_details(rows[:50], job['usage']), next_after_id=rows[49]['id'] if len(rows)>50 else None)
 
     def list_jobs(self, *, now=None):
         with connect(self.dsn) as c:
@@ -209,6 +250,12 @@ class ImportStore(DraftStore):
                 result=self._describe(c,job)
                 if not result['progress']['failed']:
                     return result
+            if job['status']=='failed' and (fixable_model_reason(job['error_code']) or opening_failure_reason(job['error_code'])):
+                running = c.execute("""SELECT 1 FROM memory_core.import_items
+                    WHERE job_id=%s AND bot_id=%s AND status='running' LIMIT 1""", (job['id'],self.space_id)).fetchone()
+                if running and not c.execute('SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0)) AS value',
+                    (IMPORT_RUN_LOCK_KEY,)).fetchone()['value']:
+                    raise RevisionConflict('还有正在处理的条目，请等它们收尾后再继续导入')
             current=context_for(c,self.space_id)
             if context_digest(current)!=job['context_digest']:
                 raise RevisionConflict('导入期间设置已改变，已有候选需要人工复核；恢复原设置后可继续')
@@ -301,7 +348,13 @@ class ImportStore(DraftStore):
                     WHERE (i.job_id,i.bot_id)=(j.id,j.bot_id) AND i.selected AND i.status IN ('pending','running'))''',
                 (timestamp,job['id'],self.space_id))
 
-    def prepare_next(self, identifier, *, now):
+    def _opening_items(self, c, job):
+        return c.execute('''SELECT id,status,error_code FROM memory_core.import_items
+            WHERE job_id=%s AND bot_id=%s AND selected AND status<>'skipped'
+            ORDER BY business_date,conversation_key,ordinal LIMIT 3''',
+            (job['id'],self.space_id)).fetchall()
+
+    def prepare_next(self, identifier, *, now, opening_only=False):
         timestamp=format_timestamp(now,self.settings)
         with connect(self.dsn) as c:
             job=self._job(c,identifier,lock=True)
@@ -314,10 +367,13 @@ class ImportStore(DraftStore):
                     WHERE (p.extraction_id,p.bot_id)=(i.extraction_id,i.bot_id)
                       AND p.status IN ('structure_pending','structure_failed')
                       AND p.structure_claim_until::timestamptz > clock_timestamp())''' if self.schema_version >= STRUCTURE_CLAIM_VERSION else ''
+            args = (job['id'],self.space_id)
+            if opening_only:
+                available += ' AND i.id=ANY(%s)'
+                args += ([row['id'] for row in self._opening_items(c, job)],)
             item=c.execute('''SELECT i.* FROM memory_core.import_items i WHERE job_id=%s AND bot_id=%s
                 AND selected AND status='pending' ''' + available + '''
-                ORDER BY business_date,conversation_key,ordinal LIMIT 1 FOR UPDATE''',
-                (job['id'],self.space_id)).fetchone()
+                ORDER BY business_date,conversation_key,ordinal LIMIT 1 FOR UPDATE''', args).fetchone()
             if not item:
                 self._settle(c,job,timestamp)
                 return None
@@ -381,10 +437,17 @@ class ImportStore(DraftStore):
         with connect(self.dsn) as c:
             job=self._job(c,item['job_id'],lock=True)
             self._set_item_result(c,item,'failed' if error else 'completed',error,timestamp,previous='running')
-            if error in PAUSE_ERRORS and job['status'] in ACTIVE:
+            pause = error in PAUSE_ERRORS or bool(fixable_model_reason(error))
+            reason = opening_failure_reason(error)
+            if reason and job['status'] in ACTIVE:
+                first = self._opening_items(c, job)
+                pause = len(first)==3 and all(row['status']=='failed'
+                    and opening_failure_reason(row['error_code'])==reason for row in first)
+            if pause and job['status'] in ACTIVE:
                 self._pause(c,job,error,timestamp)
-            else:
-                self._settle(c,job,timestamp)
+                return True
+            self._settle(c,job,timestamp)
+            return False
 
     def defer_item(self, item, *, now, require_same_context=False):
         with connect(self.dsn) as c:
@@ -402,14 +465,19 @@ class ImportStore(DraftStore):
     def record_usage(self, identifier, event, *, now):
         if event.get('stage') not in ('selection','structure'):
             raise ValueError('导入模型岗位无效')
+        timestamp = format_timestamp(now,self.settings)
+        code = event.get('code')
         with connect(self.dsn) as c:
-            self._job(c,identifier,lock=True)
-            c.execute('''UPDATE memory_core.import_jobs SET model_calls=model_calls+1,usage=usage || %s::jsonb,
-                updated_at=%s WHERE id=%s AND bot_id=%s''',
-                (Jsonb([dict(event,occurred_at=format_timestamp(now,self.settings))]),format_timestamp(now,self.settings),identifier,self.space_id))
+            job = self._job(c,identifier,lock=True)
+            if not (code and code.endswith('_model_unconfigured')):
+                c.execute('''UPDATE memory_core.import_jobs SET model_calls=model_calls+1,usage=usage || %s::jsonb,
+                    updated_at=%s WHERE id=%s AND bot_id=%s''',
+                    (Jsonb([dict(event,occurred_at=timestamp)]),timestamp,identifier,self.space_id))
+            if job['status'] in ACTIVE and fixable_model_reason(code):
+                self._pause(c,job,code,timestamp)
 
     def fail_job(self, identifier, code, *, now):
-        if code not in PAUSE_ERRORS:
+        if code not in PAUSE_ERRORS and not fixable_model_reason(code):
             raise ValueError('无效的导入暂停原因')
         with connect(self.dsn) as c:
             job=self._job(c,identifier,lock=True)
