@@ -614,7 +614,7 @@ function shell() {
   const action = page === "conversations"
     ? '<div class="conversation-actions"><label class="icon-button conversation-date" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><input type="date" aria-label="跳到日期"></label><div class="conversation-menu-wrap" hidden><button type="button" class="icon-button conversation-menu-button" aria-label="更多操作" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/></svg></button><div class="conversation-menu" hidden><button type="button" class="quiet conversation-supplement-toggle" hidden>补记</button><button type="button" class="danger conversation-delete-toggle" hidden>删除</button></div></div></div>' : "";
   const jumpBar = page === "conversations"
-    ? '<div class="conversation-jump-bar" hidden><p class="meta conversation-jump-status" role="status"></p><button type="button" class="conversation-latest">回到最新</button></div>' : "";
+    ? '<div class="conversation-jump-bar" hidden><p class="meta conversation-jump-status" role="status"></p></div>' : "";
   root.innerHTML = `<div class="shell" data-current-page="${page}"><header class="topbar"><a class="brand" href="${appPath("/overview")}">${brandHTML()}</a><nav aria-label="功能页"></nav></header><header class="pagehead"><p class="eyebrow">${esc(eyebrow)}</p><div class="heading-row">${back}<h1 id="page-title">${esc(heading)}</h1>${action}</div>${jumpBar}</header><main id="main" aria-labelledby="page-title"></main><footer>Amber Heart · 琥珀之心${state.fixed ? " · 当前使用固定假响应，仅供合成材料验收" : ""}</footer></div>`;
   renderNavigation();
   wireGo($(".pagehead"));
@@ -1834,7 +1834,6 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   const dateInput = $("input", dateAction);
   const jumpBar = $(".conversation-jump-bar");
   const jumpStatus = $(".conversation-jump-status", jumpBar);
-  const latest = $(".conversation-latest", jumpBar);
   const actionMenu = $(".conversation-menu-wrap");
   const menuButton = $(".conversation-menu-button", actionMenu);
   const menu = $(".conversation-menu", actionMenu);
@@ -1980,8 +1979,12 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     data = await read(historyPath());
   }
   if (epoch !== state.epoch) return;
-  main.innerHTML = `<p class="conversation-more conversation-page-marker meta" role="status"></p><div class="conversation-list"></div><p class="conversation-newer conversation-page-marker meta" role="status"></p><div class="conversation-delete-bar" role="group" aria-label="所选聊天轮次" hidden><span class="conversation-supplement-status meta" role="status" hidden></span><button type="button" class="conversation-delete-confirm is-delete" disabled>删除 0 轮</button><a class="conversation-supplement-review" href="${pageURL("review")}" hidden>去待审核</a><button type="button" class="quiet conversation-delete-cancel">取消</button></div>`;
+  main.innerHTML = `
+    <p class="conversation-more conversation-page-marker meta" role="status"></p><div class="conversation-list"></div><p class="conversation-newer conversation-page-marker meta" role="status"></p>
+    <button type="button" class="icon-button conversation-latest" aria-label="回到最新" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-6-6 6 6 6-6"/></svg></button>
+    <div class="conversation-delete-bar" role="group" aria-label="所选聊天轮次" hidden><span class="conversation-supplement-status meta" role="status" hidden></span><button type="button" class="conversation-delete-confirm is-delete" disabled>删除 0 轮</button><a class="conversation-supplement-review" href="${pageURL("review")}" hidden>去待审核</a><button type="button" class="quiet conversation-delete-cancel">取消</button></div>`;
   const list = $(".conversation-list", main);
+  const latest = $(".conversation-latest", main);
   const markers = {before: $(".conversation-more", main), after: $(".conversation-newer", main)};
   const pageHead = jumpBar.parentElement;
   function updateSummaryBoundaries() {
@@ -1997,8 +2000,9 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   }
   let summaryState, summaryPoll, displayedAttempt, queuedRetryUntil = 0;
   const currentPage = () => epoch === state.epoch && list.isConnected;
+  const distanceFromBottom = () => document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
   function renderSummaryState({keepBottom = false} = {}) {
-    const atBottom = keepBottom && !anchor && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+    const atBottom = keepBottom && !anchor && distanceFromBottom() <= 2;
     const attempt = summaryState?.attempt;
     const field = turnId => $(`.conversation-turn[data-turn="${turnId}"] .conversation-summary`, list);
     if (displayedAttempt?.turn_id && displayedAttempt.turn_id !== attempt?.turn_id) {
@@ -2158,6 +2162,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     actionMenu.hidden = toggle.hidden;
     if (actionMenu.hidden) closeMenu();
     jumpBar.hidden = Boolean(mode) || !anchor;
+    updateLatest();
   }
   function enterMode(nextMode) {
     closeMenu();
@@ -2240,6 +2245,23 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     dialog.showModal();
   };
   const cursors = {before: null, after: null};
+  function updateLatest() {
+    if (!currentPage()) return;
+    latest.hidden = Boolean(mode) || !$(".conversation-turn", list)
+      || (cursors.after == null && distanceFromBottom() <= 80);
+  }
+  // A resize also covers content changes, such as opening a recall or loading more turns.
+  const timelineResize = new ResizeObserver(() => {
+    if (currentPage()) return updateLatest();
+    timelineResize.disconnect();
+    window.removeEventListener("scroll", updateLatest);
+    window.removeEventListener("resize", updateLatest);
+  });
+  timelineResize.observe(main);
+  timelineResize.observe(main.parentElement);
+  window.addEventListener("scroll", updateLatest, {passive: true});
+  window.addEventListener("resize", updateLatest);
+
   const paging = new Set();
   let timelineRevision = 0, moving = false;
   const observer = new IntersectionObserver((entries) => {
@@ -2308,6 +2330,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
         attachPage(page.items, direction);
         setCursor(direction, next || null);
       });
+      updateLatest();
     } catch (error) {
       if (!current()) return;
       marker.innerHTML = `<span class="error">${esc(error.message)}</span> <button type="button" class="quiet">重试</button>`;
@@ -2342,6 +2365,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     } else {
       window.scrollTo(0, document.documentElement.scrollHeight);
     }
+    updateLatest();
   }
 
   // Date lookup and an exact position use the same window and anchor rendering.
@@ -2353,7 +2377,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     moving = true;
     observer.disconnect();
     paging.clear();
-    toggle.disabled = supplementToggle.disabled = true;
+    toggle.disabled = supplementToggle.disabled = latest.disabled = true;
     try {
       let page = await api(historyPath(params), {notifyAuth: current});
       if (!current()) return;
@@ -2373,7 +2397,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     } finally {
       if (current()) {
         moving = false;
-        toggle.disabled = supplementToggle.disabled = false;
+        toggle.disabled = supplementToggle.disabled = latest.disabled = false;
         for (const direction of Object.keys(markers)) setCursor(direction, cursors[direction]);
       }
     }
@@ -2385,7 +2409,17 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     dateInput.value = "";
     if (date && !mode) void moveTimeline({date});
   };
-  latest.onclick = () => moveTimeline();
+  latest.onclick = () => {
+    if (!currentPage() || mode || moving) return;
+    if (cursors.after != null) return moveTimeline();
+    keepView();
+    anchor = null;
+    jumpBar.hidden = true;
+    history.replaceState({}, "", pageURL("conversations"));
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({top: document.documentElement.scrollHeight, behavior: reducedMotion ? "instant" : "smooth"});
+    updateLatest();
+  };
   renderTimeline(data);
   void refreshSummaryStatus();
   if (canSupplement) {

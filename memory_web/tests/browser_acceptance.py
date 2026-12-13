@@ -366,7 +366,7 @@ def edit_instant_summary(page):
 
 
 def conversation_scrollback(page):
-    """Recall history opens at the newest turn and loads older turns on scroll-up."""
+    """History pages backward and can return to the newest turn after a date jump."""
     def turn(position, day):
         when = f"{day}T10:{position:02d}:00+08:00"
         return dict(id=position, position_id=position, business_date=day, created_at=when,
@@ -377,7 +377,7 @@ def conversation_scrollback(page):
                         dict(id=position * 2 + 1, turn_id=position, request_id=position, event_index=1,
                              role="assistant", content_state="complete", occurred_at=when,
                              display_text="合成回复\n" * 3)])
-    newest = [turn(p, "2026-11-14" if p <= 13 else "2026-11-15") for p in range(11, 31)]
+    newest = [turn(p, "2026-11-14" if p <= 13 else "2026-11-16") for p in range(11, 31)]
     older = [turn(p, "2026-11-13" if p <= 7 else "2026-11-14") for p in range(6, 11)]
     older[-1]["summarized"] = True
     newest[-2]["summary_progress"] = dict(cycle_count=4, trigger_count=6)
@@ -394,16 +394,33 @@ def conversation_scrollback(page):
     final_reply = newest[-1]["messages"][-1]
     newest[-1]["messages"].insert(1, dict(final_reply, id=1000, display_text="工具前的话"))
     final_reply["event_index"] = 2
-    attempt = dict(id="a" * 32, turn_id=30, business_date="2026-11-15", cycle_count=6, trigger_count=6)
+    attempt = dict(id="a" * 32, turn_id=30, business_date="2026-11-16", cycle_count=6, trigger_count=6)
     retry_requested = False
     status_reads_after_retry = 0
     requested = []
 
     def fulfil(route):
-        before = "before=" in route.request.url
         requested.append(route.request.url)
-        items, more = (older, False) if before else (newest, True)
-        route.fulfill(json=dict(items=items, total=25, has_more=more, next_before=items[0]["position_id"], size=20))
+        query = parse_qs(urlsplit(route.request.url).query)
+        anchor, has_newer = None, False
+        if query.get("date") == ["2026-11-15"]:
+            items, more = newest[3:], True
+            anchor = dict(position_id=14, date="2026-11-16")
+        elif query.get("date") == ["2026-11-13"]:
+            items, more = older + newest[:15], False
+            anchor = dict(position_id=6, date="2026-11-13")
+            has_newer = True
+        elif "before" in query:
+            items = [item for item in older + newest if item["position_id"] < int(query["before"][0])]
+            more = False
+        elif "after" in query:
+            items = [item for item in newest if item["position_id"] > int(query["after"][0])]
+            more = True
+        else:
+            items, more = newest, True
+        route.fulfill(json=dict(items=items, total=25, has_more=more, size=20, anchor=anchor,
+                                next_before=items[0]["position_id"], has_newer=has_newer,
+                                next_after=items[-1]["position_id"]))
 
     def summary_response(status):
         return dict(status=status, attempt=attempt, covered_turn_ids=[28] if status == "success" else [])
@@ -427,9 +444,12 @@ def conversation_scrollback(page):
     page.route(status_path, read_summary)
     page.route(retry_path, retry_summary)
     page.goto(ORIGIN + "/conversations")
+    back_to_latest = page.get_by_role("button", name="回到最新", exact=True)
+    at_bottom = "() => innerHeight + scrollY >= document.documentElement.scrollHeight - 2"
     expect(page.locator(".conversation-turn")).to_have_count(20)
     expect(page.locator(".pagination")).to_have_count(0)
-    assert page.evaluate("innerHeight + scrollY >= document.documentElement.scrollHeight - 2")
+    page.wait_for_function(at_bottom)
+    expect(back_to_latest).to_be_hidden()
     expect(page.locator(".conversation-summary:visible")).to_have_count(2)
     expect(page.locator('[data-turn="29"] .assistant .conversation-summary')).to_have_text("摘要：4/6 条")
     latest = page.locator('[data-turn="30"] .assistant')
@@ -458,6 +478,50 @@ def conversation_scrollback(page):
     expect(page.locator('.conversation-summary-boundary + [data-turn="11"]')).to_have_count(1)
     expect(page.locator(".conversation-more")).to_have_count(0)
     assert any("before=11" in url for url in requested), requested
+
+    expect(back_to_latest).to_be_visible()
+    button_box = back_to_latest.bounding_box()
+    nav_box = page.locator(".topbar nav").bounding_box()
+    assert button_box["width"] == button_box["height"] == 40
+    assert nav_box["y"] - (button_box["y"] + button_box["height"]) >= 8
+    menu = page.get_by_role("button", name="更多操作", exact=True)
+    for action in ("补记", "删除"):
+        menu.click()
+        page.locator(".conversation-menu").get_by_role("button", name=action, exact=True).click()
+        expect(back_to_latest).to_be_hidden()
+        page.locator(".conversation-delete-bar").get_by_role("button", name="取消", exact=True).click()
+        expect(back_to_latest).to_be_visible()
+    back_to_latest.click()
+    page.wait_for_function(at_bottom)
+    expect(back_to_latest).to_be_hidden()
+    expect(page.locator(".conversation-turn")).to_have_count(25)
+
+    date_input = page.locator(".conversation-date input")
+    jump_status = page.locator(".conversation-jump-status")
+    latest_reads = sum(not urlsplit(url).query for url in requested)
+    date_input.fill("2026-11-15")
+    expect(page).to_have_url(ORIGIN + "/conversations?at=14")
+    expect(jump_status).to_have_text("这天没有聊天，已跳到 2026年11月16日。")
+    expect(back_to_latest).to_be_visible()
+    back_to_latest.click()
+    expect(page).to_have_url(ORIGIN + "/conversations")
+    expect(jump_status).to_be_hidden()
+    page.wait_for_function(at_bottom)
+    expect(back_to_latest).to_be_hidden()
+    assert sum(not urlsplit(url).query for url in requested) == latest_reads
+
+    date_input.fill("2026-11-13")
+    expect(page).to_have_url(ORIGIN + "/conversations?at=6")
+    expect(page.locator('[data-turn="30"]')).to_have_count(0)
+    with page.expect_response(lambda response: urlsplit(response.url).path.endswith("/sample/conversations")
+                              and not urlsplit(response.url).query):
+        back_to_latest.click()
+    expect(page).to_have_url(ORIGIN + "/conversations")
+    expect(jump_status).to_be_hidden()
+    expect(page.locator('[data-turn="30"]')).to_have_count(1)
+    page.wait_for_function(at_bottom)
+    expect(back_to_latest).to_be_hidden()
+
     page.unroute(listing, fulfil)
     page.unroute(status_path)
     page.unroute(retry_path)

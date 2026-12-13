@@ -376,13 +376,20 @@ button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding:
 .conversation-menu-wrap { position: relative; }
 .conversation-menu { position: absolute; z-index: 5; inset-inline-end: 0; inset-block-start: 100%; min-width: 94px; display: grid; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
 .conversation-menu button { text-align: start; white-space: nowrap; padding-inline: 10px; }
-.conversation-latest, .conversation-latest:not(:disabled):hover { min-height: 0; padding: 0; border: 0; background: transparent; color: #984f58; font-size: inherit; }
+.icon-button.conversation-latest, .icon-button.conversation-latest:not(:disabled):hover {
+  width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 50%; background: var(--card);
+}
+.conversation-latest {
+  position: fixed; z-index: 4; right: calc(16px + env(safe-area-inset-right, 0px));
+  bottom: calc(var(--nav-height, 0px) + var(--safe-bottom) + 12px);
+  box-shadow: 0 2px 8px rgba(70, 66, 64, .08); -webkit-tap-highlight-color: transparent;
+}
+.conversation-latest:focus, .conversation-latest:focus-visible { outline: none; }
 .conversation-date { position: relative; cursor: pointer; }
 .conversation-date input:focus-visible, .conversation-menu-button:focus-visible { outline: none; }
 .conversation-date input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: pointer; }
 .conversation-date input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; cursor: pointer; }
-.conversation-jump-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; }
-.conversation-latest { flex: none; }
+.conversation-jump-bar { margin-top: 5px; }
 #main.conversation-selecting { padding-bottom: 80px; }
 .conversation-selecting .conversation-turn { position: relative; padding-inline-start: 44px; }
 .conversation-select { display: none; }
