@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+from threading import Event
 from unittest.mock import patch
 
 import httpx
@@ -18,12 +19,13 @@ from memory_core.daily.daily_tasks import DailyTasks
 from memory_core.storage.db import connect
 from memory_core.storage.install import install
 from memory_core.models.model_config import ModelRole, RecallModelsConfig
+from memory_core.models.http_transport import ModelCallError
 from memory_core.storage.postgres import PostgresStore
 from memory_core.storage.space import Participant, SpaceConfiguration
 from memory_core.testing.provider_server import ProviderServer
 from memory_core.tests.support import DatabaseTestCase
 from memory_core.tests.test_topic_summaries import NOW, Embeddings, response
-from memory_core.lifecycle.topic_summaries import TopicSummaryStore
+from memory_core.lifecycle.topic_summaries import SummarySourceChanged, TopicSummaryStore
 from memory_core.lifecycle.topic_summary_policy import TopicSummarySettings
 from memory_web.app import create_app
 from memory_web.config import WebSettings
@@ -160,7 +162,7 @@ class TopicWebTests(DatabaseTestCase):
         self.tick(self.jobs())
         self.assertEqual(len(self.model.calls),3)
         with connect(self.app) as c:
-            batches = c.execute("SELECT window_start,status,error_code FROM memory_core.topic_summary_batches ORDER BY window_start").fetchall()
+            batches = c.execute("SELECT id,window_start,status,error_code FROM memory_core.topic_summary_batches ORDER BY window_start").fetchall()
             task = c.execute("SELECT state,result FROM memory_core.daily_tasks WHERE task_kind='topic_summaries'").fetchone()
         self.assertEqual([(b['window_start'],b['status']) for b in batches],[('2026-09','failed'),('2026-10','pending')])
         self.assertTrue(batches[0]['error_code'])
@@ -169,11 +171,98 @@ class TopicWebTests(DatabaseTestCase):
         topic = next(row['name'] for row in self.store.topics() if row['id'] == self.topic)
         http, _ = self.client()
         self.assertEqual(http.get('/api/spaces/one/overview').json()['topic_summaries']['window_issues'], [
-            dict(kind='failed', topic=topic, start_month='2026-09', end_month='2026-09', code='topic_summary_format_invalid')
+            dict(kind='failed', topic=topic, start_month='2026-09', end_month='2026-09', code='topic_summary_format_invalid', batch_id=batches[0]['id'])
         ])
         self.now=NOW+timedelta(days=1)
         self.tick(self.jobs())
         self.assertEqual(len(self.model.calls),3)
+
+    @patch.dict(os.environ, {'MEMORY_TOPIC_SUMMARY_MIN_CARDS':'5', 'MEMORY_TOPIC_SUMMARY_MAX_CARDS':'5'})
+    def test_manual_retry_is_nonblocking_and_only_retries_actionable_parts(self):
+        passive_ids = self.seed(('2026-09-01',)*5)
+        split_ids = self.seed(('2026-10-01',)*13)
+        initial_generate = self.model.generate
+
+        def source_ids(prompt):
+            return [int(mid) for mid in re.findall(r'^\[(\d+)\]',prompt,re.M)]
+
+        failed = [split_ids[:5],split_ids[9:]]
+        def initial(prompt, record):
+            ids = source_ids(prompt)
+            if ids == passive_ids:
+                raise SummarySourceChanged('synthetic change')
+            if ids in failed:
+                raise ModelCallError('topic_summary_http_401')
+            return initial_generate(prompt,record)
+
+        with patch.object(self.model,'generate',side_effect=initial):
+            self.tick(self.jobs())
+        self.seed(('2026-10-15',)*5)  # New work must wait for the next scheduled run.
+        with connect(self.app) as c:
+            rows = c.execute("SELECT id,status,error_code FROM memory_core.topic_summary_batches ORDER BY id").fetchall()
+        passive, first, untouched, last = rows
+        self.assertEqual(untouched['status'],'pending')
+
+        entered, release = Event(), Event()
+        calls = []
+        def retry(prompt, record):
+            ids = source_ids(prompt)
+            calls.append(ids)
+            if ids == failed[0]:
+                entered.set()
+                if not release.wait(10):
+                    raise RuntimeError('test did not release topic model')
+                raise ModelCallError('topic_summary_http_429')
+            return initial_generate(prompt,record)
+
+        http, headers = self.client()
+        another, other_headers = self.client()
+        path = '/api/spaces/one/topic-summaries/retry'
+        self.now += timedelta(days=1)
+        with http, patch.object(self.model,'generate',side_effect=retry):
+            state = http.get(path).json()['retry']
+            self.assertTrue(state['available'])
+            body = {key: state[key] for key in ('cycle_date','attempts')}
+            self.assertEqual(http.post(path,headers={'Origin':ORIGIN},json=body).status_code,403)
+            self.assertEqual(http.post(path.replace('/one/','/two/'),headers=headers,json=body).status_code,409)
+            try:
+                self.assertEqual(http.post(path,headers=headers,json=body).status_code,202)
+                self.assertTrue(entered.wait(6))
+                self.assertTrue(another.get(path).json()['retry']['running'])
+                self.assertEqual(another.post(path,headers=other_headers,json=body).status_code,409)
+            finally:
+                release.set()
+            http.portal.call(http.app.state.daily.drain)
+            state = another.get('/api/spaces/one/overview').json()['topic_summaries']
+            self.assertFalse(state['retry']['running'])
+            self.assertEqual(state['retry']['result'],dict(written=1,empty=0))
+            self.assertTrue(state['retry']['available'])
+            self.assertEqual({(i['batch_id'],i['code']) for i in state['window_issues']}, {
+                (passive['id'],'topic_summary_source_changed'),(first['id'],'topic_summary_http_429'),
+            })
+            self.assertEqual(another.post(path,headers=other_headers,json=body).status_code,409)
+        self.assertEqual(calls,failed)
+        with connect(self.app) as c:
+            final = c.execute("SELECT id,status FROM memory_core.topic_summary_batches ORDER BY id").fetchall()
+        self.assertEqual(final,[dict(id=passive['id'],status='failed'),dict(id=first['id'],status='failed'),
+                                dict(id=untouched['id'],status='pending'),dict(id=last['id'],status='pending')])
+
+    def test_queued_retry_is_picked_up_on_a_later_worker_tick(self):
+        self.seed()
+        self.model.bad_window = '2026-10'
+        self.tick(self.jobs())
+        batch = self.batch()
+        self.assertEqual(batch['status'],'failed')
+        with connect(self.app) as c:
+            # Older installs recorded the failure without its batch ID.
+            c.execute("""UPDATE memory_core.daily_tasks SET result=result #- '{window_issues,0,batch_id}'
+                WHERE bot_id='one' AND task_kind='topic_summaries'""")
+        self.now += timedelta(days=1)
+        self.store.queue_retry('2026-11-03',1,now=self.now)
+        self.model.bad_window = None
+        self.tick(self.jobs())
+        self.assertEqual(self.batch()['id'],batch['id'])
+        self.assertEqual(self.batch()['status'],'pending')
     def test_shared_48_hour_rule_automatic_apply_and_no_duplicate(self):
         ids=self.seed();self.tick(self.jobs());batch=self.batch()
         self.now=NOW+timedelta(days=1);self.tick(self.jobs());self.assertEqual(self.batch()['status'],'pending')

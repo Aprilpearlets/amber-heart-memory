@@ -5,7 +5,7 @@ import logging
 from starlette.concurrency import run_in_threadpool
 
 from memory_core.storage.db import connect
-from memory_core.lifecycle.topic_summaries import TopicSummaryStore
+from memory_core.lifecycle.topic_summaries import SummarySourceChanged, TopicSummaryStore
 from memory_core.lifecycle.topic_summary_contract import TopicSummaryFormatError, validate_response
 
 
@@ -24,16 +24,27 @@ class DailyTopicSummaries:
 
     async def __call__(self, task, diary_store, tasks, now):
         store = await run_in_threadpool(TopicSummaryStore,self.settings.dsn,task['bot_id'])
-        await run_in_threadpool(store.recover,task,now=self.clock())
-        plans = await run_in_threadpool(store.plans,task['business_date'],now=self.clock())
-        window_issues = []
+        previous = task['result'] or {}
+        retry_ids = previous.get('retry_batch_ids', [])
+        if retry_ids:
+            batches = await run_in_threadpool(store.retry_batches,task['business_date'],retry_ids)
+            work = [(dict(topic=dict(id=batch['topic_id'],name=batch['topic_name']),
+                start_month=batch['window_start'],end_month=batch['window_end']),batch) for batch in batches]
+            waiting = previous.get('waiting_windows',0)
+            window_issues = [issue for issue in previous.get('window_issues',[]) if issue.get('batch_id') not in retry_ids]
+        else:
+            await run_in_threadpool(store.recover,task,now=self.clock())
+            plans = await run_in_threadpool(store.plans,task['business_date'],now=self.clock())
+            work = [(plan,None) for plan in plans if plan['state']=='ready']
+            waiting = sum(plan['state']=='waiting' for plan in plans)
+            window_issues = []
         failure_record_lost = False
 
         async def record_failure(plan, batch_id, exc):
             nonlocal failure_record_lost
             code = getattr(exc,'code',None) or 'topic_summary_generation_failed'
             window_issues.append(dict(topic=plan['topic']['name'], start_month=plan['start_month'],
-                end_month=plan['end_month'], kind='failed', code=code))
+                end_month=plan['end_month'], kind='failed', code=code, batch_id=batch_id))
             LOG.warning("topic_summary window failed space=%s topic=%s start=%s end=%s code=%s",
                 task['bot_id'], plan['topic']['id'], plan['start_month'], plan['end_month'], code)
             if batch_id is not None:
@@ -46,13 +57,15 @@ class DailyTopicSummaries:
         # Reserve every part before the first model call. An interrupted run can
         # then resume even a small part that would no longer qualify on its own.
         prepared = []
-        for plan in plans:
-            if plan['state']!='ready':
-                continue
+        for plan, batch in work:
             try:
+                if batch is not None:
+                    if batch['error_code']==SummarySourceChanged.code:
+                        raise SummarySourceChanged('来源卡片已改变')
+                    plan = await run_in_threadpool(store.retry_plan,batch)
                 part = await run_in_threadpool(store.prepare,task,plan,now=self.clock())
             except Exception as exc:
-                await record_failure(plan,None,exc)
+                await record_failure(plan,batch['id'] if batch else None,exc)
                 continue
             if part['prompt'] is not None:
                 prepared.append((plan,part['batch']['id'],part['prompt']))
@@ -80,13 +93,20 @@ class DailyTopicSummaries:
         # Re-read all batches from this cycle, including ones finished before a retry.
         def counts():
             with connect(self.settings.dsn) as c:
-                return c.execute('''SELECT count(*) FILTER (WHERE status='pending') AS pending_count,
+                result = c.execute('''SELECT count(*) FILTER (WHERE status='pending') AS pending_count,
                     count(*) FILTER (WHERE status='approved') AS approved_count,
                     count(*) FILTER (WHERE status='empty') AS empty_count
                     FROM memory_core.topic_summary_batches WHERE bot_id=%s AND cycle_date=%s''',
                     (task['bot_id'],task['business_date'])).fetchone()
+                if retry_ids:
+                    result['retry_result'] = c.execute("""SELECT count(*) FILTER (WHERE status IN ('pending','approved','rejected','revoked')) AS written,
+                        count(*) FILTER (WHERE status='empty') AS empty
+                        FROM memory_core.topic_summary_batches WHERE bot_id=%s AND cycle_date=%s AND id=ANY(%s)""",
+                        (task['bot_id'],task['business_date'],retry_ids)).fetchone()
+                    result['retry_batch_ids'] = []
+                return result
         result = await run_in_threadpool(counts)
-        result['waiting_windows'] = sum(p['state']=='waiting' for p in plans)
+        result['waiting_windows'] = waiting
         result['failed_windows'] = len(window_issues)
         result['window_issues'] = window_issues
         await run_in_threadpool(tasks.finish,task,now=self.clock(),result=result)

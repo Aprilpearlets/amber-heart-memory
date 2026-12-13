@@ -463,7 +463,6 @@ button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding:
 .approval-schedule { font-size: 12px; margin: 8px 0 12px; line-height: 1.7; }
 #auto-approval-form .check { font-size: 13px; line-height: 1.7; }
 
-.archive-guard { margin: 8px 0 12px; font-size: 12px; line-height: 1.7; }
 
 .summary-sources { margin: 1rem 0; padding: .8rem 0; border-top: 1px solid var(--line); }
 .summary-sources summary { cursor: pointer; line-height: 1.7; }
@@ -637,7 +636,16 @@ button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding:
 .today .callout { padding: 6px 0; }
 .today .approval-schedule { margin: 2px 0 6px; }
 .today-alert { color: var(--error); font-size: 12px; line-height: 1.7; margin: 6px 0; }
-.today-alert a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.today-alert a, .topic-summary-alert a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.topic-summary-alert { position: relative; padding-inline-start: 13px; color: var(--ink); font-size: 12px; line-height: 1.7; margin: 6px 0; }
+.topic-summary-alert::before { content: ""; position: absolute; inset-inline-start: 0; inset-block-start: .6em; width: 6px; height: 6px; border-radius: 50%; background: var(--pink); }
+.topic-summary-alert.auto-retry::before { background: var(--ok); }
+.topic-summary-alert a { color: #984f58; }
+.topic-summary-retry { margin: 2px 0 6px; padding-inline-start: 13px; }
+.topic-summary-retry > button { display: inline; min-height: 0; height: auto; margin: 0 0 0 6px; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; color: #984f58; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; cursor: pointer; }
+.topic-summary-retry > button:not(:disabled):hover { background: none; color: #984f58; }
+.topic-summary-retry > button:disabled { opacity: 1; color: var(--muted); text-decoration: none; cursor: default; }
+.topic-summary-retry-result { margin: 4px 0; }
 /* The schedule line and the folded status share one row; alerts and an opened status take a full row. */
 .today { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; }
 .today > * { flex-basis: 100%; }

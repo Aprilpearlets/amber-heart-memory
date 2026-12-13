@@ -1,11 +1,11 @@
 """Durable monthly proposals; source bodies are read live, never copied here."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import date, datetime
 
 from psycopg.types.json import Jsonb
 
-from ..storage.clock import format_timestamp
+from ..storage.clock import business_day_label, format_timestamp
 from ..daily.daily_tasks import DailyTasks, require_task
 from ..storage.db import connect
 from ..cards.extraction_contract import identifier
@@ -22,6 +22,39 @@ class SummarySourceChanged(RevisionConflict):
     code = 'topic_summary_source_changed'
 
 
+def topic_summary_cycle(now, settings):
+    return business_day_label(now, settings).replace(day=3).isoformat()
+
+
+def retryable_issues(connection, space, cycle, issues):
+    rows = connection.execute("""SELECT b.id,t.name AS topic,b.window_start AS start_month,b.window_end AS end_month,
+        b.error_code AS code FROM memory_core.topic_summary_batches b JOIN memory_core.topics t
+        ON (t.id,t.bot_id)=(b.topic_id,b.bot_id)
+        WHERE b.bot_id=%s AND b.cycle_date=%s AND b.status='failed' AND b.error_code IS DISTINCT FROM %s
+        ORDER BY b.id""", (space,cycle,SummarySourceChanged.code)).fetchall()
+    eligible = {row['id'] for row in rows}
+    explicit = {issue.get('batch_id') for issue in issues}
+    legacy = defaultdict(deque)
+    fields = ('topic','start_month','end_month','code')
+    for row in rows:
+        if row['id'] not in explicit:
+            legacy[tuple(row[field] for field in fields)].append(row['id'])
+    linked, ids = [], []
+    for issue in issues:
+        mid = issue.get('batch_id')
+        if 'batch_id' not in issue:
+            matches = legacy[tuple(issue.get(field) for field in fields)]
+            if matches:
+                mid = matches.popleft()
+        if issue.get('kind')=='failed' and issue.get('code')!=SummarySourceChanged.code and mid in eligible:
+            linked.append(dict(issue,batch_id=mid))
+            ids.append(mid)
+            eligible.remove(mid)
+        else:
+            linked.append(issue)
+    return linked, ids
+
+
 class TopicSummaryStore(TopicSummaryReview, GraphStore):
     def __init__(self, dsn, space_id, settings=None):
         super().__init__(dsn, space_id)
@@ -29,6 +62,38 @@ class TopicSummaryStore(TopicSummaryReview, GraphStore):
             raise ValueError('主题总结需要先升级 memory_core 到版本 18')
         self.summary_policy = settings or TopicSummarySettings.from_env()
         self.tasks = DailyTasks(dsn,space_id)
+
+    def queue_retry(self, cycle, attempts, *, now):
+        if cycle != topic_summary_cycle(now,self.settings):
+            raise RevisionConflict('这条提醒已经过期，请刷新概览')
+        with connect(self.dsn) as c:
+            row = c.execute("""SELECT attempts,state,result FROM memory_core.daily_tasks
+                WHERE bot_id=%s AND task_kind='topic_summaries' AND business_date=%s FOR UPDATE""",
+                (self.space_id,cycle)).fetchone()
+            if not row or row['state']!='done' or row['attempts']!=attempts:
+                raise RevisionConflict('这次整理已经在跑，或记录有了变化，请刷新概览')
+            result = row['result'] or {}
+            issues, ids = retryable_issues(c,self.space_id,cycle,result.get('window_issues',[]))
+            if not ids:
+                raise RevisionConflict('这次没有可以重新整理的主题总结')
+            result.update(window_issues=issues,retry_batch_ids=ids,retry_result=None)
+            c.execute("""UPDATE memory_core.daily_tasks SET state='running',finished_at=NULL,updated_at=%s,result=%s
+                WHERE bot_id=%s AND task_kind='topic_summaries' AND business_date=%s""",
+                (format_timestamp(now,self.settings),Jsonb(result),self.space_id,cycle))
+
+    def retry_batches(self, cycle, ids):
+        with connect(self.dsn) as c:
+            return c.execute("""SELECT b.*,t.name AS topic_name FROM memory_core.topic_summary_batches b
+                JOIN memory_core.topics t ON (t.id,t.bot_id)=(b.topic_id,b.bot_id)
+                WHERE b.bot_id=%s AND b.cycle_date=%s AND b.id=ANY(%s) AND b.status IN ('failed','generating')
+                ORDER BY b.id""", (self.space_id,cycle,ids)).fetchall()
+
+    def retry_plan(self, batch):
+        with connect(self.dsn) as c:
+            links, cards = self._sources(c,batch,validate=True)
+            topic = self._topic(c,batch['topic_id'])
+        return dict(topic=topic, start_month=batch['window_start'], end_month=batch['window_end'],
+            cards=[cards[link['memory_id']] for link in links], context_digest=batch['context_digest'])
 
     @staticmethod
     def _checkpoint(stage, connection):
@@ -225,7 +290,8 @@ class TopicSummaryStore(TopicSummaryReview, GraphStore):
         with connect(self.dsn) as c:
             require_task(c,task)
             c.execute("""UPDATE memory_core.topic_summary_batches SET status='failed',error_code=%s,version=version+1,updated_at=%s
-                WHERE bot_id=%s AND id=%s AND status='generating'""", (code,format_timestamp(now,self.settings),self.space_id,batch_id))
+                WHERE bot_id=%s AND id=%s AND cycle_date=%s AND status IN ('generating','failed')""",
+                (code,format_timestamp(now,self.settings),self.space_id,batch_id,task['business_date']))
 
     def detail(self, batch_id):
         with connect(self.dsn) as c:

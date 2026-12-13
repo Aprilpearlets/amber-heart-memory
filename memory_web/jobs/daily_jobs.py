@@ -21,6 +21,7 @@ from ..models.receipt_judge_model import ReceiptJudgeModel
 from memory_core.cards.review_policy import ApprovalSettings
 from memory_core.lifecycle.archive_policy import ArchiveSettings
 from memory_core.lifecycle.archives import ArchiveStore
+from memory_core.lifecycle.topic_summaries import TopicSummaryStore
 from memory_core.storage.schema import DELAYED_APPROVAL_VERSION, ARCHIVE_VERSION, TOPIC_SUMMARY_VERSION, RECENT_NOTES_VERSION
 from memory_core.storage.schema import HOOK_VERSION
 from memory_core.conversations.hook_turns import HookTurns
@@ -122,7 +123,8 @@ class DailyJobs:
             # Record the just-finished day as skipped if it had no dialogue.
             days.add(end.isoformat())
             recorded = c.execute(
-                """SELECT task_kind,business_date,state,retry_at FROM memory_core.daily_tasks WHERE bot_id=%s
+                """SELECT task_kind,business_date,state,retry_at,result->'retry_batch_ids' AS retry_batch_ids
+                FROM memory_core.daily_tasks WHERE bot_id=%s
                 AND business_date<=%s AND (business_date>=%s OR state IN ('running','failed'))""",
                 (space, due, first.isoformat()),
             ).fetchall()
@@ -156,7 +158,7 @@ class DailyJobs:
             ):
                 blocked.add(key)
                 continue
-            if summaries_enabled and row['task_kind']=='topic_summaries':
+            if row['task_kind']=='topic_summaries' and self.topic_summary_enabled and (summaries_enabled or row['retry_batch_ids']):
                 jobs.add((row['task_kind'],row['business_date']))
             elif row["task_kind"] in ("approval", "archive", "recent_notes") and row["task_kind"] in self.handlers and row["business_date"] == due:
                 jobs.add((row["task_kind"],row["business_date"]))
@@ -230,7 +232,7 @@ class DailyJobs:
             tasks.finish, task, now=now, result=dict(expired_turns=count,expired_import_materials=imports)
         )
 
-    async def run_space(self, space, now):
+    async def run_space(self, space, now, *, topic_cycle=None):
         manager = None
         task = None
         try:
@@ -240,7 +242,8 @@ class DailyJobs:
             acquired = await run_in_threadpool(manager.__enter__)
             if not acquired:
                 return
-            for kind, day in await run_in_threadpool(self.work, space, now):
+            work = [('topic_summaries',topic_cycle)] if topic_cycle else await run_in_threadpool(self.work, space, now)
+            for kind, day in work:
                 task = await run_in_threadpool(tasks.claim, kind, day, now=now)
                 if not task:
                     continue
@@ -294,6 +297,22 @@ class DailyJobs:
                             type(exc).__name__,
                         )
 
+    def schedule_space(self, space, now, *, topic_cycle=None):
+        current = self.tasks.get(space)
+        if current is not None:
+            if topic_cycle:
+                current.add_done_callback(lambda done: self.schedule_space(space,self.clock(),topic_cycle=topic_cycle))
+            return
+        task = asyncio.create_task(self.run_space(space, now, topic_cycle=topic_cycle))
+        self.tasks[space] = task
+        task.add_done_callback(lambda done: self.tasks.pop(space, None))
+
+    async def retry_topic_summaries(self, space, cycle, attempts):
+        store = await run_in_threadpool(TopicSummaryStore,self.settings.dsn,space)
+        now = self.clock()
+        await run_in_threadpool(store.queue_retry,cycle,attempts,now=now)
+        self.schedule_space(space,now,topic_cycle=cycle)
+
     async def tick(self, *, now=None):
         if not self.enabled:
             return
@@ -307,12 +326,7 @@ class DailyJobs:
         if self.hooks_enabled:
             await run_in_threadpool(HookTurns.expire_pending, self.settings.dsn, self.core, now)
         for space in await run_in_threadpool(self.spaces):
-            if space not in self.tasks:
-                task = asyncio.create_task(self.run_space(space, now))
-                self.tasks[space] = task
-                task.add_done_callback(
-                    lambda done, space=space: self.tasks.pop(space, None)
-                )
+            self.schedule_space(space,now)
 
     async def drain(self):
         while self.tasks:

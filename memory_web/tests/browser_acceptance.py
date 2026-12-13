@@ -1457,8 +1457,7 @@ def main():
         assert entries.nth(2).bounding_box()["y"] > entries.nth(0).bounding_box()["y"]
         for key, status in (("diaries", "最新一篇"), ("summaries", "最新一份"), ("core-memory", "字"), ("bookmarks", "今天新记")):
             expect(page.locator(f'.overview-entry[data-go="{key}"] .meta')).to_contain_text(status)
-        expect(page.locator('.archive-guard')).to_contain_text('自动归档已暂停')
-        expect(page.locator('.archive-guard')).to_contain_text('至少需要 20 轮')
+        expect(page.locator('.today-status')).not_to_contain_text('自动归档已暂停')
         # A new space without an access key gets the "开始使用" card; dismissing it sticks.
         onboarding = page.locator(".onboarding")
         expect(onboarding).to_be_visible()

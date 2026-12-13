@@ -59,7 +59,7 @@ from memory_core.storage.space import (
     topic_presets,
 )
 from .admin.auth import AuthenticationError, RateLimited, Sessions
-from .admin.catalog import Catalog
+from .admin.catalog import Catalog, topic_summary_status
 from .admin.update_check import UpdateChecker
 from .version import VERSION
 from .admin.static_assets import StaticAssets
@@ -176,6 +176,11 @@ class SupplementConversations(Body):
 
 class RetrySummary(Body):
     attempt_id: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{32}$")]
+
+
+class RetryTopicSummaries(Body):
+    cycle_date: Annotated[StrictStr, Field(pattern=r"^\d{4}-\d{2}-03$")]
+    attempts: Annotated[StrictInt, Field(gt=0, lt=2**63)]
 
 
 PositiveID = Annotated[int, Field(gt=0)]
@@ -814,6 +819,23 @@ def create_app(
         return ReviewStore(settings.dsn, space).approve(
             draft_id, **body.model_dump(), embedder=embedder, embedding_model=model_name
         )
+
+    @app.get("/api/spaces/{space}/topic-summaries/retry")
+    def topic_summary_retry_status(space: str):
+        require_space(space)
+        if not daily.topic_summary_enabled:
+            raise HTTPException(409, '请先升级记忆核心以使用主题总结')
+        with connect(settings.dsn) as connection:
+            return topic_summary_status(connection,space,configured=daily.topic_summary_models.configured,
+                now=daily.clock(),core=daily.core)
+
+    @app.post("/api/spaces/{space}/topic-summaries/retry", status_code=202)
+    async def retry_topic_summaries(space: str, body: RetryTopicSummaries):
+        await run_in_threadpool(require_space,space)
+        if not daily.topic_summary_enabled or not daily.topic_summary_models.configured:
+            raise HTTPException(409, '请先在模型配置里设置「记忆卡」用的模型')
+        await daily.retry_topic_summaries(space,body.cycle_date,body.attempts)
+        return {'status':'running'}
 
     @app.get("/api/spaces/{space}/topic-summaries/{batch_id}")
     def topic_summary(space: str, batch_id: PositiveID):

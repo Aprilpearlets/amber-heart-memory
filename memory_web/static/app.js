@@ -1,7 +1,7 @@
 import {coreMemoryPage, memosPage} from "./memos.js?v=41";
 import {importsPage} from "./imports.js?v=80";
 import {readPersonaFile} from "./persona-file.js?v=1";
-import {MANUAL} from "./manual.js?v=4";
+import {MANUAL} from "./manual.js?v=5";
 import {modelSettingsPage} from "./model-settings.js?v=14";
 
 const basePath = new URL(import.meta.url).pathname.replace(
@@ -813,8 +813,12 @@ async function overviewPage(main, epoch, read, fresh) {
     $(".update-chip", topbar).onclick = () => openUpdate(update);
   }
   autoPopup(update);
+  const summaries = data.topic_summaries;
+  const summaryIssues = summaries?.window_issues || [];
+  const sourceChanged = "topic_summary_source_changed";
+  const needsSummaryAction = summaryIssues.some((issue) => issue.code !== sourceChanged);
   // A recall step that keeps failing for a reason the user can fix (B, 2026-11-29).
-  if (!data.has_persona || data.recall_problems?.length) $(".callout.calm", main)?.remove();
+  if (!data.has_persona || data.recall_problems?.length || needsSummaryAction) $(".callout.calm", main)?.remove();
   if (!data.has_persona) {
     $(".today-status", main).insertAdjacentHTML("beforebegin", `<p class="today-alert persona-alert">还没填写 TA 的人设。<a href="${pageURL("set-persona")}" data-go="set-persona">去填写</a></p>`);
   }
@@ -833,13 +837,6 @@ async function overviewPage(main, epoch, read, fresh) {
     if (approval.enabled && approval.manual_count) schedule += `${schedule ? " " : ""}有 ${approval.manual_count} 张生成后设置或原对话有改动，需要你手动确认。`;
     $(".callout", main).insertAdjacentHTML("afterend", `<p class="approval-schedule muted">${schedule}</p>`);
   }
-  const health = data.archive_health;
-  if (health?.paused) {
-    const detail = health.reason === "insufficient_samples"
-      ? `最近 ${health.window_days} 天有 ${health.injected_rounds} 轮带记忆的对话，至少需要 ${health.minimum_samples} 轮。`
-      : `最近 ${health.window_days} 天回执率为 ${Math.floor(health.rate * 1000) / 10}%，低于 ${Number((health.minimum_rate * 100).toFixed(2))}%。`;
-    $(".today-status", main).insertAdjacentHTML("beforeend", `<p class="archive-guard muted">自动归档已暂停：${detail}卡片会继续保留。</p>`);
-  }
   const extraction = data.daily_extraction;
   if (extraction) {
     const status = {unconfigured: "未配置", waiting: "等待每日整理", running: "正在整理", failed: "整理暂未完成，会自动重试", skipped: "当天没有可整理的对话", done: "已整理"}[extraction.status] || "等待每日整理";
@@ -851,12 +848,70 @@ async function overviewPage(main, epoch, read, fresh) {
     if (extraction.status === "failed") $(".today-status", main).insertAdjacentHTML("beforebegin", line.replace('class="daily-extraction muted"', 'class="daily-extraction today-alert"'));
     else $(".today-status", main).insertAdjacentHTML("beforeend", line);
   }
-  const summaries = data.topic_summaries;
   if (summaries) {
-    const status = {unconfigured:"未配置",waiting:"等待每月 3 日整理",running:"正在整理",failed:"整理暂未完成，会重试",done:"已整理"}[summaries.status] || "等待整理";
-    const line = `<p class="monthly-summaries muted" data-status="${esc(summaries.status)}">主题总结：${esc(status)}。</p>`;
-    if (summaries.status === "failed") $(".today-status", main).insertAdjacentHTML("beforebegin", line.replace('class="monthly-summaries muted"', 'class="monthly-summaries today-alert"'));
-    else $(".today-status", main).insertAdjacentHTML("beforeend", line);
+    const panel = $(".today-status", main);
+    const retry = summaries.retry;
+    const monthLabel = (month) => month.replace(/^(\d{4})-0?(\d+)$/, "$1年$2月");
+    for (const issue of summaryIssues) {
+      const start = monthLabel(issue.start_month);
+      const months = issue.start_month === issue.end_month ? start : `${start}至${monthLabel(issue.end_month)}`;
+      const label = esc(`${issue.topic} · ${months}的主题总结没写成`);
+      const autoRetry = issue.code === sourceChanged;
+      let message;
+      if (autoRetry) {
+        message = `${label}：整理时相关记忆或设置刚好有变动，下个月 3 号会自动再试，不用处理。`;
+      } else {
+        const reason = {topic_summary_format_invalid: "模型没有按要求写总结", invalid_topic_summary_response: "模型没有按要求写总结", incomplete_topic_summary_response: "模型的回复没有写完"}[issue.code] || recallReason(issue.code);
+        const detail = reason === "出错" ? "整理时遇到了问题" : reason;
+        message = `${label}：${esc(detail)}。请到「<a href="${pageURL("set-models")}" data-go="set-models">模型配置</a>」检查「记忆卡」用的模型和密钥。相关记忆都还在。`;
+      }
+      panel.insertAdjacentHTML(autoRetry ? "beforeend" : "beforebegin",
+        `<p class="topic-summary-alert${autoRetry ? " auto-retry" : ""}">${message}</p>`);
+    }
+    if (retry?.available || retry?.running) {
+      const hint = retry.running ? "你可以先离开，回来再看结果。" : "改好后可以再试一次，不点的话下个月 3 号也会自动再试。";
+      panel.insertAdjacentHTML("beforebegin", `<p class="topic-summary-retry muted"><span role="status">${hint}</span><button type="button" ${retry.running ? "disabled" : ""}>${retry.running ? "正在整理…" : "重新整理 ›"}</button></p>`);
+      const button = $(".topic-summary-retry button", main);
+      const current = () => epoch === state.epoch;
+      const path = url("/topic-summaries/retry");
+      async function pollRetry() {
+        if (!current()) return;
+        try {
+          const latest = await api(path, {notifyAuth: current});
+          if (!current()) return;
+          if (!latest.retry?.running) {
+            invalidatePageData(path);
+            await navigate("overview", false);
+            return;
+          }
+        } catch {
+          // The server keeps the retry even if a status read fails.
+        }
+        if (current()) setTimeout(pollRetry, 3000);
+      }
+      if (retry.running) setTimeout(pollRetry, 3000);
+      else button.onclick = async () => {
+        if (button.disabled) return;
+        button.disabled = true;
+        button.textContent = "正在整理…";
+        try {
+          await api(path, {method: "POST", body: {cycle_date: retry.cycle_date, attempts: retry.attempts}, notifyAuth: current});
+          if (current()) $(".topic-summary-retry span", main).textContent = "你可以先离开，回来再看结果。";
+        } catch (error) {
+          if (current()) message(error.message);
+        }
+        if (current()) void pollRetry();
+      };
+    }
+    if (retry?.result?.written || retry?.result?.empty) {
+      const result = retry.result.written ? `${retry.result.written} 篇主题总结写好了。` : "这次没有要新增的总结。";
+      panel.insertAdjacentHTML("beforebegin", `<p class="muted topic-summary-retry-result" role="status">重新整理完成，${esc(result)}</p>`);
+    }
+    const status = {unconfigured:"还没选模型",waiting:"每月 3 号自动整理",running:"正在写",failed:"这次没写完，会自动再试",done:"已写好"}[summaries.status] || "等着整理";
+    if (summaries.status !== "done" || !summaryIssues.length) {
+      const style = summaries.status === "failed" ? "topic-summary-alert auto-retry" : "muted";
+      panel.insertAdjacentHTML("beforeend", `<p class="monthly-summaries ${style}" data-status="${esc(summaries.status)}">主题总结：${esc(status)}。</p>`);
+    }
   }
   // CSP forbids inline style attributes; CSSOM assignments are allowed.
   $$(".barrow", main).forEach((row) => {

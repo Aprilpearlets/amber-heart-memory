@@ -17,6 +17,7 @@ from memory_core.storage.schema import (DELAYED_APPROVAL_VERSION, ARCHIVE_VERSIO
                                 RECENT_NOTES_VERSION, CORE_MEMORY_VERSION, IMPORT_VERSION, SUMMARY_PROGRESS_VERSION,
                                 SUMMARY_EDIT_VERSION, SUPPLEMENT_VERSION)
 from memory_core.lifecycle.archive_policy import ArchiveSettings, receipt_health
+from memory_core.lifecycle.topic_summaries import retryable_issues, topic_summary_cycle
 from memory_core.cards.drafts import DraftStore, context_for
 from memory_core.imports.imports import direct_import_draft_filter
 from memory_core.cards.daily_cards import extraction_counts
@@ -28,6 +29,29 @@ from memory_core.storage.space import read_policy, read_topics
 from memory_core.recall.tool_history import ERROR, memory_items, object_value, one_line, result_text, tool_identity
 from .configuration_changes import changes
 from ..version import VERSION
+
+
+def topic_summary_status(connection, space, *, configured, now, core):
+    status = dict(configured=configured, window_issues=[], status='waiting' if configured else 'unconfigured')
+    latest = connection.execute("""SELECT state,business_date,last_error_code,attempts,result
+        FROM memory_core.daily_tasks WHERE bot_id=%s AND task_kind='topic_summaries'
+        ORDER BY business_date DESC LIMIT 1""", (space,)).fetchone()
+    if not latest:
+        return status
+    result = latest.pop('result') or {}
+    attempts = latest.pop('attempts')
+    issues = [issue for issue in result.get('window_issues',[]) if issue.get('kind')=='failed']
+    cycle = latest['business_date']
+    available = False
+    if configured and latest['state']=='done' and issues and cycle==topic_summary_cycle(now,core):
+        _, ids = retryable_issues(connection,space,cycle,issues)
+        available = bool(ids)
+    status['window_issues'] = issues
+    status['retry'] = dict(available=available, running=bool(result.get('retry_batch_ids')),
+        cycle_date=cycle, attempts=attempts, result=result.get('retry_result'))
+    if configured and latest['last_error_code']!='topic_summary_window_overflow':
+        status.update(latest,status=latest['state'])
+    return status
 
 
 def conversation_tool_line(call):
@@ -205,14 +229,7 @@ class Catalog:
             if installation['version'] >= TOPIC_SUMMARY_VERSION:
                 counts['pending'] += connection.execute("SELECT count(*) AS n FROM memory_core.topic_summary_batches WHERE bot_id=%s AND status='pending'",(space,)).fetchone()['n']
                 counts['rejected'] += connection.execute("SELECT count(*) AS n FROM memory_core.topic_summary_batches WHERE bot_id=%s AND status='rejected'",(space,)).fetchone()['n']
-                latest_summary = connection.execute("""SELECT state,business_date,last_error_code,result->'window_issues' AS window_issues
-                    FROM memory_core.daily_tasks WHERE bot_id=%s AND task_kind='topic_summaries' ORDER BY business_date DESC LIMIT 1""",(space,)).fetchone()
-                if latest_summary:
-                    summaries['window_issues'] = [issue for issue in latest_summary.pop('window_issues') or []
-                                                  if issue.get('kind')=='failed']
-                    legacy_overflow = latest_summary['last_error_code']=='topic_summary_window_overflow'
-                    if topic_summary_configured and not legacy_overflow:
-                        summaries.update(latest_summary,status=latest_summary['state'])
+                summaries = topic_summary_status(connection,space,configured=topic_summary_configured,now=now,core=core)
             archive_health = (receipt_health(connection, space, self.archive_policy, now)
                 if installation['version'] >= ARCHIVE_VERSION else None)
             version = installation['version']
