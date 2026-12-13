@@ -214,6 +214,7 @@ button.setting-row { border: 0; border-radius: 0; background: transparent; text-
 button.setting-row:not(:disabled):hover { background: transparent; color: #984f58; }
 .setting-row + .setting-row { border-top: 1px solid var(--line); }
 .export-label { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; gap: 2px; padding: 6px 0; }
+.setting-row > span.export-label:first-child { flex: 1 1 auto; min-width: 0; }
 .export-label .meta { white-space: normal; overflow-wrap: anywhere; }
 .export-download { flex: none; padding: 4px 14px; border-radius: 4px; background: var(--pink); color: var(--card); font-size: 12px; line-height: 1.6; text-decoration: none; }
 .notes-fold { margin: 12px 0; }
