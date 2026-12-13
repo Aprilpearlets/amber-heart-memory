@@ -905,6 +905,7 @@ def persona_imports(page):
 
 def auto_approval_settings(page, capture):
     page.get_by_role('link',name='设置',exact=True).click()
+    page.get_by_role('link',name='可选功能',exact=True).click()
     flag=page.locator('#auto-approval')
     expect(flag).to_be_checked()
     expect(page.locator('#review-mode')).to_have_count(0)
@@ -916,6 +917,7 @@ def auto_approval_settings(page, capture):
     page.get_by_role('link',name='概览',exact=True).click()
     expect(page.locator('.approval-schedule')).to_contain_text('仅手动收录')
     page.get_by_role('link',name='设置',exact=True).click()
+    page.get_by_role('link',name='可选功能',exact=True).click()
     expect(page.locator('#auto-approval')).not_to_be_checked()
     capture('auto-approval-iphone-webkit.png')
     page.locator('#auto-approval').check()
@@ -2005,6 +2007,7 @@ def main():
         desktop.locator('.conversation-list').wait_for()
         assert desktop.evaluate('document.documentElement.scrollWidth<=innerWidth')
         desktop.get_by_role('link', name='设置', exact=True).click()
+        desktop.get_by_role('link', name='可选功能', exact=True).click()
         expect(desktop.locator('#auto-approval')).to_be_checked()
         expect(desktop.locator('.topbar nav a')).to_have_count(5)
         desktop.locator('#auto-approval').uncheck()

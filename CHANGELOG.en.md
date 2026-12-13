@@ -7,7 +7,7 @@ What changed in each version. To upgrade, see [Upgrading](README.en.md#upgrading
 ## v0.8.0 · 2026-12-12
 
 - **Recall sentinel (switch it on or off yourself)**: before looking for memories, it reads the last two rounds of the conversation and fills in what your message leaves out, then searches with that. Even a short reply like “Never mind, she doesn't drink it anyway” can now find the right memories.
-  - Off by default. Turn it on in “Settings → Sentinel”, then pick a sentinel model in “Model configuration → Background models”. Each chat round makes one extra call to that model.
+  - Off by default. Turn it on in “Settings → Optional features”, then pick a sentinel model in “Model configuration → Background models”. Each chat round makes one extra call to that model.
   - You can fill in a nickname list, matching nicknames and shorthand to the person or thing they mean.
   - Which models work well is in the memory manual. The chat history page shows the sentence actually used to search for memories each round.
 - **Add a memory from chat**: tick a few rounds on the history page to have a memory card written for them right away, outside the daily limit.
@@ -27,6 +27,7 @@ What changed in each version. To upgrade, see [Upgrading](README.en.md#upgrading
   - The standard for the AI marking which memories it used is looser: if it drew on a memory, that counts.
   - The total recall time limit goes from 8 to 25 seconds.
 - **Original chat messages, same-day summaries and diaries** are kept indefinitely by default. In **Settings → Memories → Retention**, choose 30 days, 90 days or 1 year for each. Upgrading changes the old 30-day chat retention to indefinite and preserves other values. Summaries and diaries start with indefinite retention. Previously deleted records can't be recovered.
+- The switches in Settings now live on one page, “Settings → Optional features”: auto approval, recall sentinel and period tracking, shown as slide switches. Nicknames for the sentinel are filled in from the recall sentinel row.
 - The getting-started guide now includes writing the persona. Notices use small dots instead of whole red paragraphs, and many messages are written in plainer words.
 
 After upgrading, old default values in your configuration (the 8-second recall limit) are updated automatically; nothing to change by hand.

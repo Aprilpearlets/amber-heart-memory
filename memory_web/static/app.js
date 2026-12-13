@@ -139,21 +139,21 @@ const SETTINGS_GROUPS = [
   ["记忆", {
     "set-import": ["导入", "BRING YOUR MEMORIES"],
     "set-retention": ["保留时间", "RETENTION"],
-    "set-review": ["自动入库", "AUTO APPROVAL"],
-    "set-bookmarks": ["记忆书签", "BOOKMARKS"],
-    "set-sentinel": ["哨兵", "RECALL SENTINEL"],
+    "set-features": ["可选功能", "OPTIONAL FEATURES"],
     "set-export": ["导出记忆", "EXPORT"],
     "set-manual": ["记忆说明书", "MEMORY GUIDE"],
   }],
 ];
-const SETTINGS_PAGES = Object.assign({}, ...SETTINGS_GROUPS.map(([, pages]) => pages));
+// Pages opened from inside another settings page; they are not listed on the settings home.
+const SETTINGS_SUBPAGES = {"set-sentinel": ["叫法对照", "NICKNAMES", "set-features"]};
+const SETTINGS_PAGES = Object.assign({}, ...SETTINGS_GROUPS.map(([, pages]) => pages), SETTINGS_SUBPAGES);
 const PAGES = [...NAV_PAGES, ...OVERVIEW_PAGES, "imports"];
 // Pages reached from the overview get a back arrow and keep the overview tab lit.
 const FROM_OVERVIEW = OVERVIEW_PAGES;
 const FROM_SETTINGS = [...Object.keys(SETTINGS_PAGES), "imports"];
 const pageCache = new Map();
 let pageDataRevision = 0;
-const configurationViews = ["settings", "set-together", "set-people", "set-persona", "set-retention", "set-review", "set-bookmarks", "set-sentinel", "core-memory"];
+const configurationViews = ["settings", "set-together", "set-people", "set-persona", "set-retention", "set-features", "set-sentinel", "core-memory"];
 const configurationPages = [...configurationViews, "overview", "memories", "review", "imports"];
 const reviewPages = ["review", "overview", "memories"];
 const affectedPages = {
@@ -215,6 +215,8 @@ function pageFromPath() {
   if (page === "settings") {
     const section = "set-" + new URLSearchParams(location.search).get("section");
     if (Object.hasOwn(SETTINGS_PAGES, section)) return section;
+    // These switches moved into “可选功能” in v0.8.0; keep old links working.
+    if (section === "set-review" || section === "set-bookmarks") return "set-features";
   }
   if (page === "memories") {
     const tab = new URLSearchParams(location.search).get("tab");
@@ -607,9 +609,9 @@ function shell() {
   const page = state.space ? state.page : "settings";
   const [heading, eyebrow] = PAGE_INFO[page];
   document.title = `${heading} · Amber Heart`;
-  const parent = FROM_OVERVIEW.includes(page) ? "overview" : FROM_SETTINGS.includes(page) ? "settings" : null;
+  const parent = SETTINGS_SUBPAGES[page]?.[2] || (FROM_OVERVIEW.includes(page) ? "overview" : FROM_SETTINGS.includes(page) ? "settings" : null);
   const back = parent
-    ? `<a class="back-arrow" href="${pageURL(parent)}" data-go="${parent}" aria-label="返回${title(parent)}">‹</a>`
+    ? `<a class="back-arrow" href="${pageURL(parent)}" data-go="${parent}" aria-label="返回${title(parent) || PAGE_INFO[parent][0]}">‹</a>`
     : "";
   const action = page === "conversations"
     ? '<div class="conversation-actions"><label class="icon-button conversation-date" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><input type="date" aria-label="跳到日期"></label><div class="conversation-menu-wrap" hidden><button type="button" class="icon-button conversation-menu-button" aria-label="更多操作" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/></svg></button><div class="conversation-menu" hidden><button type="button" class="quiet conversation-supplement-toggle" hidden>补记</button><button type="button" class="danger conversation-delete-toggle" hidden>删除</button></div></div></div>' : "";
@@ -2560,47 +2562,64 @@ function settingContent(page, config) {
       return `<p class="muted" id="retention-help">到期自动清理；记忆卡一直保留，不想要的可以在记忆页删除。选“永久”会一直存在你的服务器硬盘上：都是纯文字，每天聊几十轮一年也就几十到一百 MB，一般服务器都放得下；硬盘紧张可以改短。</p>
       <form id="retention-form" aria-describedby="retention-help"><div class="retention-options">${rows}</div>${saveStatusHTML()}</form>`;
     }
-    case "set-review":
-      return `<form id="auto-approval-form">
-      <label class="check" for="auto-approval">
-      <input id="auto-approval" type="checkbox" name="auto_approve_enabled" ${config.auto_approve_enabled ? "checked" : ""}>未审核的卡片 ${config.auto_approve_delay_hours} 小时后自动入库</label>
-      <p class="muted">达到等待时间后，在之后的每日整理中收录；修改并保存草稿会重新计时。关闭后仅手动收录。</p>${saveStatusHTML()}</form>`;
-    case "set-bookmarks":
-      return `<form id="period-notes-form">
-      <label class="check" for="period-notes">
-      <input id="period-notes" type="checkbox" name="period_notes_enabled" ${config.period_notes_enabled ? "checked" : ""}>记录月经周期</label>
-      <p class="muted">关闭后，记忆书签不再显示这个分区，TA 也不会再往里记；已记下的内容会保留。</p>${saveStatusHTML()}</form>`;
+    case "set-features":
+      return `<div class="feature-list">
+      <form id="auto-approval-form" class="feature-row">
+        <div class="feature-text">
+          <label class="feature-name" for="auto-approval">自动入库</label>
+          <p class="muted">未审核的卡片 ${config.auto_approve_delay_hours} 小时后，在之后的每日整理中自动收录；修改并保存草稿会重新计时。关闭后只能手动收录。</p>
+          ${saveStatusHTML()}
+        </div>
+        <input id="auto-approval" class="switch" type="checkbox" role="switch" name="auto_approve_enabled" ${config.auto_approve_enabled ? "checked" : ""}>
+      </form>
+      <form id="sentinel-form" class="feature-row">
+        <div class="feature-text">
+          <label class="feature-name" for="sentinel-enabled">召回哨兵</label>
+          <p class="muted">找记忆前，先把话里省略的意思补完整，找得更准。每轮会多调用一次哨兵模型。<a href="${pageURL("set-manual", "哨兵")}" data-go="set-manual" data-chapter="哨兵">怎么用、选哪个模型 ›</a></p>
+          <p id="sentinel-model-warning" role="status" hidden>还没选哨兵模型，<a href="${pageURL("set-models", "work")}" data-go="set-models" data-chapter="work">去模型配置</a></p>
+          <a class="feature-more" href="${pageURL("set-sentinel")}" data-go="set-sentinel">叫法对照（选填）›</a>
+          ${saveStatusHTML()}
+        </div>
+        <input id="sentinel-enabled" class="switch" type="checkbox" role="switch" name="enabled" ${config.sentinel.enabled ? "checked" : ""}>
+      </form>
+      <form id="period-notes-form" class="feature-row">
+        <div class="feature-text">
+          <label class="feature-name" for="period-notes">记录月经周期</label>
+          <p class="muted">在记忆书签里单独记一个分区。关闭后，这个分区不再显示，TA 也不会再往里记；已记下的内容会保留。</p>
+          ${saveStatusHTML()}
+        </div>
+        <input id="period-notes" class="switch" type="checkbox" role="switch" name="period_notes_enabled" ${config.period_notes_enabled ? "checked" : ""}>
+      </form>
+      </div>`;
     case "set-sentinel":
-      return `<form id="sentinel-form">
-      <div class="sentinel-card">
-        <label class="check" for="sentinel-enabled"><input id="sentinel-enabled" type="checkbox" name="enabled" ${config.sentinel.enabled ? "checked" : ""}>开启哨兵</label>
-        <p class="muted sentinel-explanation">找记忆前，先把话里省略的意思补完整，找得更准。每轮会多调用一次哨兵模型。<a href="${pageURL("set-manual", "哨兵")}" data-go="set-manual" data-chapter="哨兵">怎么用、选哪个模型 ›</a></p>
-        <p id="sentinel-model-warning" role="status" hidden>还没选哨兵模型，<a href="${pageURL("set-models", "work")}" data-go="set-models" data-chapter="work">去模型配置</a></p>
-      </div>
-      <div class="sentinel-card sentinel-names">
-        <label for="sentinel-names">叫法对照（选填）</label>
-        <p class="muted" id="sentinel-names-help">填常说的外号、简称：左边写叫法，右边写对应的人或东西，可以写几个，用顿号隔开。提到左边的叫法时，也会顺带搜右边的名字，再由排序挑出真正相关的。不填也能用。</p>
-        <textarea id="sentinel-names" name="names" rows="5" aria-describedby="sentinel-names-help" placeholder="闺蜜 = 小鹿、阿梨&#10;糯米 = 家里那只橘猫&#10;阿财 = 阳台上那盆发财树&#10;老地方 = 公司楼下的咖啡店&#10;小白 = 我那辆白色电动车">${esc(config.sentinel.names)}</textarea>
+      return `<form id="sentinel-names-form">
+        <p class="muted" id="sentinel-names-help">召回哨兵开着时才用得上。填常说的外号、简称：左边写叫法，右边写对应的人或东西，可以写几个，用顿号隔开。提到左边的叫法时，也会顺带搜右边的名字，再由排序挑出真正相关的。不填也能用。</p>
+        <textarea id="sentinel-names" name="names" rows="5" aria-label="叫法对照" aria-describedby="sentinel-names-help" placeholder="闺蜜 = 小鹿、阿梨&#10;糯米 = 家里那只橘猫&#10;阿财 = 阳台上那盆发财树&#10;老地方 = 公司楼下的咖啡店&#10;小白 = 我那辆白色电动车">${esc(config.sentinel.names)}</textarea>
         ${saveStatusHTML()}
-      </div></form>`;
+      </form>`;
   }
 }
 
 async function settingPage(main, page, epoch, read) {
   const [config, roles] = await Promise.all([
     configurationViews.includes(page) ? read(url("/configuration")) : null,
-    page === "set-sentinel" ? api(MODEL_ROLES_PATH, {notifyAuth: () => epoch === state.epoch}) : null,
+    page === "set-features" ? api(MODEL_ROLES_PATH, {notifyAuth: () => epoch === state.epoch}) : null,
   ]);
   if (epoch !== state.epoch) return;
-  main.innerHTML = `<section class="${page === "set-sentinel" ? "settings-stack" : "settings-section"}" id="${page}" aria-labelledby="page-title">${settingContent(page, config)}</section>`;
+  main.innerHTML = `<section class="settings-section" id="${page}" aria-labelledby="page-title">${settingContent(page, config)}</section>`;
 
+  // Several switches share one revision, so their saves run one after another.
+  let saving = Promise.resolve();
   const autosaveSetting = (form, path, key, readValue) => {
-    const save = autoSave($(".autosave-status", form), readValue, async (value) => {
-      const latest = await api(url(path), {
-        method: "PATCH",
-        body: { expected_revision: config.revision, [key]: value },
+    const save = autoSave($(".autosave-status", form), readValue, (value) => {
+      saving = saving.catch(() => {}).then(async () => {
+        const latest = await api(url(path), {
+          method: "PATCH",
+          body: { expected_revision: config.revision, [key]: value },
+        });
+        Object.assign(config, latest);
       });
-      Object.assign(config, latest);
+      return saving;
     });
     wireAutoSave(form, save);
     form.onsubmit = (event) => event.preventDefault();
@@ -2659,27 +2678,29 @@ async function settingPage(main, page, epoch, read) {
       })));
       break;
     }
-    case "set-review": {
-      const form = $("#auto-approval-form", main);
-      autosaveSetting(form, "/auto-approval", "auto_approve_enabled", () => form.elements.auto_approve_enabled.checked);
-      break;
-    }
-    case "set-bookmarks": {
-      const form = $("#period-notes-form", main);
-      autosaveSetting(form, "/period-notes", "period_notes_enabled", () => form.elements.period_notes_enabled.checked);
+    case "set-features": {
+      const auto = $("#auto-approval-form", main);
+      autosaveSetting(auto, "/auto-approval", "auto_approve_enabled", () => auto.elements.auto_approve_enabled.checked);
+      const period = $("#period-notes-form", main);
+      autosaveSetting(period, "/period-notes", "period_notes_enabled", () => period.elements.period_notes_enabled.checked);
+      const sentinel = $("#sentinel-form", main);
+      const warning = $("#sentinel-model-warning", sentinel);
+      const hasModel = Boolean(roles.sentinel?.platform_id && roles.sentinel.model);
+      const showMissingModel = () => { warning.hidden = !sentinel.elements.enabled.checked || hasModel; };
+      showMissingModel();
+      sentinel.elements.enabled.addEventListener("change", showMissingModel);
+      // The names are edited on their own page; send the saved ones back unchanged.
+      autosaveSetting(sentinel, "/sentinel", "sentinel", () => ({
+        enabled: sentinel.elements.enabled.checked, names: config.sentinel.names,
+      }));
+      wireGo(main);
       break;
     }
     case "set-sentinel": {
-      const form = $("#sentinel-form", main);
-      const warning = $("#sentinel-model-warning", form);
-      const hasModel = Boolean(roles.sentinel?.platform_id && roles.sentinel.model);
-      const showMissingModel = () => { warning.hidden = !form.elements.enabled.checked || hasModel; };
-      showMissingModel();
-      form.elements.enabled.addEventListener("change", showMissingModel);
+      const form = $("#sentinel-names-form", main);
       autosaveSetting(form, "/sentinel", "sentinel", () => ({
-        enabled: form.elements.enabled.checked, names: form.elements.names.value.trim(),
+        enabled: config.sentinel.enabled, names: form.elements.names.value.trim(),
       }));
-      wireGo(main);
       break;
     }
   }
