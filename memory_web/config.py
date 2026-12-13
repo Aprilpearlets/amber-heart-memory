@@ -8,7 +8,7 @@ from memory_core.conversations.conversation_rounds import DEFAULT_TURN_TIMEOUT_S
 from memory_core.models.model_config import DEFAULT_EXTRACTION_TIMEOUT_SECONDS, ModelRole, RecallModelsConfig
 from .models.role_config import embedding_borrows_upstream
 
-DEFAULT_RECALL_TIMEOUT_SECONDS = 20
+DEFAULT_RECALL_TIMEOUT_SECONDS = 25
 
 @dataclass(frozen=True)
 class WebSettings:

@@ -245,7 +245,7 @@ class HookTests(DatabaseTestCase):
 
     def test_hook_uses_recall_deadline_and_runs_without_chat_upstream(self):
         self.store.write_card("合成卡片", [1, 0, 0])
-        self.assertEqual(self.settings.recall_timeout_seconds, 20)
+        self.assertEqual(self.settings.recall_timeout_seconds, 25)
         settings = replace(
             self.settings, upstream_base_url=None, upstream_api_key=None, recall_timeout_seconds=0.05,
         )

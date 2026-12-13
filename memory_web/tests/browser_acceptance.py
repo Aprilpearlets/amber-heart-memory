@@ -597,14 +597,14 @@ def hosted_pages(page, capture):
     expect(detail.locator('summary')).to_have_text('本轮召回 1 张记忆')
     detail.locator('summary').click()
     expect(detail.locator('.recalled-card')).to_have_count(1)
-    expect(detail.locator('.receipt-label')).to_have_text('模型报告使用')
+    expect(detail.locator('.receipt-label')).to_have_text('TA 用了')
     unreported = page.locator('.conversation-turn').filter(has_text='帮我写一句给自己的鼓励。').locator('.conversation-recall')
     unreported.locator('summary').click()
-    expect(unreported.locator('.receipt-label')).to_have_text('未报告')
+    expect(unreported.locator('.receipt-label')).to_have_count(0)
     unused = page.locator('.conversation-turn').filter(has_text='接着聊接下来的计划。').locator('.conversation-recall')
     expect(unused.locator('summary')).to_have_text('本轮召回 1 张记忆')
     unused.locator('summary').click()
-    expect(unused.locator('.receipt-label')).to_have_text('模型报告未使用')
+    expect(unused.locator('.receipt-label')).to_have_count(0)
     tools = page.locator('.conversation-turn').filter(has_text='帮我查查土豆和打雷。')
     expect(tools.locator('.conversation-tool, .conversation-message.assistant .conversation-body')).to_have_text([
         '搜索记忆「土豆」 · 没找到', '搜索记忆「打雷」 · 没找到', '我换了两个词查，还是没找到。',

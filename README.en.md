@@ -430,7 +430,7 @@ git pull
 ./install.sh
 ```
 
-When `install.sh` finds an existing configuration, it rebuilds, upgrades the database schema, and restarts the services. The upgrade updates `MEMORY_PROXY_RECALL_TIMEOUT_SECONDS=8` in `.env` to `20` and keeps your other settings and data.
+When `install.sh` finds an existing configuration, it rebuilds, upgrades the database schema, and restarts the services. The upgrade updates `MEMORY_PROXY_RECALL_TIMEOUT_SECONDS=8` in `.env` to `25` and keeps your other settings and data.
 
 When the upgrade finishes, the terminal lists any migrated model variables you can remove from `.env`. Keep `MEMORY_UPSTREAM_BASE_URL` and `MEMORY_UPSTREAM_API_KEY` if your embedding model uses them.
 

@@ -13,8 +13,10 @@ import psycopg
 
 from memory_core.storage.config import Settings
 from memory_core.conversations.conversations import ConversationStore
+from memory_core.recall.rerank_input import ranking_query
 from memory_core.storage.db import connect
 from memory_core.storage.install import install
+from memory_core.storage.postgres import KeywordToken
 from memory_core.storage.space import SpaceConfiguration, Participant
 from memory_core.tests.support import DatabaseTestCase
 from memory_web.admin.access_keys import AccessKeys
@@ -193,6 +195,58 @@ class HostedProxyTests(DatabaseTestCase):
         self.assertNotIn("sentinel", last_recall())
         self.assertEqual(len(sentinel.requests), 3)
         self.assertEqual(self.http.get("/api/model-roles").json()["sentinel"]["model"], "synthetic-slow")
+
+    def test_sentinel_name_mapping_extends_whole_keywords_and_keeps_ranking_input(self):
+        admin = self.login()
+        sentinel = FakeUpstream()
+        self.addCleanup(sentinel.close)
+        platform = self.application.state.model_config.add_platform("合成哨兵", sentinel.url, "synthetic-sentinel")
+        response = self.http.put("/api/model-roles/sentinel", headers=admin, json={
+            "platform_id": str(platform.id), "model": "synthetic-sentinel",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        names = "闺蜜 ＝ 小鹿、阿梨, Lin Lin，阿真\n好友 = 小鹿、团子\n熟人 = 不相干的人\n旧备注没有等号"
+        self.config.set_recall_sentinel("one", expected_revision=1, enabled=True, names=names)
+
+        def card(term):
+            return self.store.write_card("合成记忆 " + term, [1, 0, 0], [KeywordToken(term.casefold())], title=term)
+
+        added = {card(term) for term in ("小鹿", "阿真", "Lin Lin")}
+        partial = card("Lin")
+        base = {card(term) for term in ("日本", "闺蜜", "老公", "阿梨")}
+        # Isolate keyword hits from the vector route when checking candidates.
+        self.models.fail.add("embed")
+
+        def recall(original, query, keywords, *, changed=False):
+            sentinel.stream_parts = [json.dumps(dict(changed=changed, query=query, keywords=keywords), ensure_ascii=False)]
+            response = self.chat(original, memory={"operation": "new"})
+            self.assertEqual(response.status_code, 200, response.text)
+            turn = self.http.get("/api/spaces/one/conversations").json()["items"][-1]
+            return self.http.get(f"/api/spaces/one/conversations/{turn['id']}/recall").json()["recall_snapshot"]
+
+        original = "我闺蜜的老公想带她去日本"
+        keywords = ["闺蜜", "老公", "日本", "阿梨"]
+        with patch.object(self.models, "rerank", wraps=self.models.rerank) as rerank, \
+             patch.object(self.models, "select", wraps=self.models.select) as select:
+            snapshot = recall(original, original, keywords)
+        self.assertEqual(snapshot["sentinel"]["reason"], "unchanged")
+        self.assertEqual(snapshot["sentinel"]["keywords"], [*keywords, "小鹿", "Lin Lin", "阿真"])
+        self.assertEqual(snapshot["sentinel"]["alias_keywords"], ["小鹿", "Lin Lin", "阿真"])
+        self.assertEqual(set(rerank.call_args.args[1]), base | added)
+        self.assertNotIn(partial, rerank.call_args.args[1])
+        self.assertEqual(rerank.call_args.args[0], ranking_query(original))
+        self.assertEqual(select.call_args.args[0], original)
+
+        rewritten = recall("她要去哪？", "我闺蜜要去日本？", ["日本", "好友"], changed=True)
+        self.assertEqual(rewritten["sentinel"]["keywords"], ["日本", "好友", "小鹿", "阿梨", "Lin Lin", "阿真", "团子"])
+        self.assertEqual(rewritten["sentinel"]["alias_keywords"].count("小鹿"), 1)
+        empty_keywords = recall(original, original, [])
+        self.assertEqual(empty_keywords["sentinel"]["reason"], "unchanged_no_keywords")
+        self.assertIn("日本", empty_keywords["sentinel"]["keywords"])
+        self.assertEqual(empty_keywords["sentinel"]["alias_keywords"], ["小鹿", "阿梨", "Lin Lin", "阿真"])
+        self.config.set_recall_sentinel("one", expected_revision=2, enabled=False, names=names)
+        self.assertNotIn("sentinel", recall(original, original, keywords))
+        self.assertEqual(len(sentinel.requests), 3)
 
     def test_upstream_only_hosted_history_no_frontend_history_and_persona(self):
         self.chat("真实时间线的第一句")

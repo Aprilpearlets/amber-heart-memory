@@ -213,7 +213,12 @@ label.milestone { font-size: 11px; gap: 6px; line-height: 1.6; }
 button.setting-row { border: 0; border-radius: 0; background: transparent; text-align: start; }
 button.setting-row:not(:disabled):hover { background: transparent; color: #984f58; }
 .setting-row + .setting-row { border-top: 1px solid var(--line); }
-.export-label { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; }
+.export-label { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; gap: 2px; padding: 6px 0; }
+.export-label .meta { white-space: normal; overflow-wrap: anywhere; }
+.export-download { flex: none; padding: 4px 14px; border-radius: 4px; background: var(--pink); color: var(--card); font-size: 12px; line-height: 1.6; text-decoration: none; }
+.notes-fold { margin: 12px 0; }
+.notes-fold > summary { cursor: pointer; color: #984f58; }
+.notes-fold[open] > summary { margin-bottom: 6px; }
 .setting-end { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .setting-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
 .setting-chevron { flex: 0 0 auto; color: var(--muted); font-size: 18px; line-height: 1; }
@@ -407,6 +412,7 @@ button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding:
 .recalled-source > summary { cursor: pointer; color: var(--muted); overflow-wrap: anywhere; }
 .recalled-source time { margin-left: 8px; white-space: nowrap; }
 .receipt-label { color: var(--muted); font-size: 10px; font-weight: 400; white-space: nowrap; }
+.receipt-label.used { color: #984f58; font-weight: 500; }
 
 #summary-library { margin: 4px 0 14px; }
 .round-summaries > summary, .saved-summary > summary { cursor: pointer; color: #985860; font-size: 12px; }

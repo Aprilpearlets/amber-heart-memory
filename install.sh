@@ -260,7 +260,7 @@ main() {
     upgrade=1
     say "检测到已有 .env，按升级处理"
     if [ "$(get_env MEMORY_PROXY_RECALL_TIMEOUT_SECONDS)" = 8 ]; then
-      set_env MEMORY_PROXY_RECALL_TIMEOUT_SECONDS 20
+      set_env MEMORY_PROXY_RECALL_TIMEOUT_SECONDS 25
       say "已将召回总时限的旧默认值从 8 秒更新为 20 秒"
     fi
   else

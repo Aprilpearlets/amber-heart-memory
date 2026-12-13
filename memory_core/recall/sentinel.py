@@ -12,10 +12,11 @@ from urllib.parse import urlsplit
 import anyio
 import httpx
 
+from ..cards.keyword_index import normalize_token
 from ..models.http_transport import ModelCallError, is_content_filter
 
 
-TIMEOUT_SECONDS = 4.0
+TIMEOUT_SECONDS = 8.0
 PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "recall_sentinel.md"
 EMOJI = re.compile(
     r"[0-9#*]\ufe0f?\u20e3|[\U0001f000-\U0001faff\u2194-\u21aa\u2300-\u23ff"
@@ -164,6 +165,23 @@ def _parse_rewrite(raw, original):
     return ("same_query" if query == original else "rewritten"), query, terms
 
 
+def _name_keywords(names, query, keywords):
+    texts = [normalize_token(text) for text in (query, *keywords)]
+    candidates = []
+    for line in names.splitlines():
+        pair = re.split(r"[=＝]", line, maxsplit=1)
+        if len(pair) != 2:
+            continue
+        alias = normalize_token(pair[0])
+        if not alias or not any(alias in text for text in texts):
+            continue
+        for name in re.split(r"[、，,]", pair[1]):
+            term = normalize_token(name)
+            if term and term != "or" and not KEYWORD_SEPARATOR.search(term):
+                candidates.append(name.strip())
+    return candidates
+
+
 async def rewrite_for_recall(query, role, store, source, *, deadline, transport=None):
     """Return the actual search text and any independently usable keyword terms."""
     receipt = {"query": query, "reason": "missing_model", "keywords": [], "elapsed_ms": 0}
@@ -204,6 +222,8 @@ async def rewrite_for_recall(query, role, store, source, *, deadline, transport=
                 if monotonic() >= expires:
                     raise TimeoutError
                 receipt.update(reason=reason, query=rewrite, keywords=keywords)
+                if names and (extra_keywords := _name_keywords(names, rewrite, keywords)):
+                    receipt["alias_keywords"] = extra_keywords
     except (TimeoutError, httpx.TimeoutException):
         receipt.update(reason="timeout", query=query, keywords=[])
     except ModelCallError as exc:

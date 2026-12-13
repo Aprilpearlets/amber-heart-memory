@@ -2,6 +2,7 @@
 
 from ..models.http_transport import ModelCallError
 from ..models.models import embed_for
+from ..cards.keyword_index import normalize_token
 from .query import clean_query, keyword_query
 from .recall_config import RecallSettings
 from ..storage.space import RevisionConflict
@@ -184,16 +185,16 @@ class ThreeRouteSearch:
         debug['selected_entity_ids'] = entities[:10]
         return entities[:10], topics[:10], debug
 
-    def search(self, query, *, embedder, cleaner, diagnostics=None, check_time=None, keyword_terms=None):
+    def search(self, query, *, embedder, cleaner, diagnostics=None, check_time=None, keyword_terms=None, alias_keywords=()):
         if not isinstance(query, str):
             raise ValueError('查询必须为字符串')
         # Each call owns its policy snapshot. Avoid shared mutable request state.
         request = ThreeRouteSearch(self.store, self.settings, item_kind=self.item_kind,
                                    include_archived=self.include_archived, candidate_limit=self.candidate_limit)
         request.policy = self.store.policy()
-        return request._search(query, embedder, cleaner, diagnostics, check_time, keyword_terms)
+        return request._search(query, embedder, cleaner, diagnostics, check_time, keyword_terms, alias_keywords)
 
-    def _search(self, query, embedder, cleaner, diagnostics, check_time, keyword_terms):
+    def _search(self, query, embedder, cleaner, diagnostics, check_time, keyword_terms, alias_keywords):
         stats = diagnostics if diagnostics is not None else {}
         stats.update(status='empty', routes={}, errors={}, policy_revision=self.policy['revision'])
         if not query.strip():
@@ -221,6 +222,18 @@ class ThreeRouteSearch:
         else:
             cleaned = query
             stats['cleaning'] = 'sentinel' if keyword_terms else 'skipped'
+        if alias_keywords and keyword_terms != []:
+            if keyword_terms is None:
+                _, keyword_terms = keyword_query(cleaned, self.policy['ignored_terms'])
+            seen = {normalize_token(term) for term in keyword_terms}
+            added = []
+            for name in alias_keywords:
+                term = normalize_token(name)
+                if term not in seen:
+                    added.append(name)
+                    seen.add(term)
+            keyword_terms = [*keyword_terms, *added]
+            stats['sentinel_keywords'] = dict(keywords=keyword_terms, alias_keywords=added)
         if keyword_terms == []:
             kw = {}
             stats['routes']['keyword'] = 'skipped'

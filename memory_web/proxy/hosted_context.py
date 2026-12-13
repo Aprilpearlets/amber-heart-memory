@@ -95,6 +95,7 @@ class HostedContext:
                 sentinel = await rewrite_for_recall(
                     query, role, store, source, deadline=deadline, transport=self.transport,
                 )
+            sentinel_receipt = {key: value for key, value in sentinel.items() if key != "alias_keywords"} if sentinel else None
             best = {"status": "timeout", "cards": []}
             if self.recall_workers is None:
                 # Recall workers wait for model workers, so they cannot share
@@ -109,13 +110,16 @@ class HostedContext:
 
             def capture(cards, result):
                 stats = result["retrieval_stats"]
-                return dict(
+                progress = dict(
                     status=stats.get("status", "ok"),
                     cards=cards,
                     errors=dict(stats.get("errors", {})),
                     ordering=dict(result["ordering_stats"]),
                     selection=dict(result["selection_stats"]),
                 )
+                if sentinel_receipt is not None:
+                    progress["sentinel"] = {**sentinel_receipt, **stats.get("sentinel_keywords", {})}
+                return progress
 
             def save_progress(rows, result):
                 nonlocal best
@@ -173,6 +177,6 @@ class HostedContext:
                     "error_type": type(exc).__name__,
                 }
             snapshot["elapsed_ms"] = round((monotonic() - started) * 1000)
-            if sentinel is not None:
-                snapshot["sentinel"] = sentinel
+            if sentinel_receipt is not None:
+                snapshot.setdefault("sentinel", sentinel_receipt)
         return snapshot

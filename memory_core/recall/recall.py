@@ -85,17 +85,19 @@ class RecallService:
 
         search_query = query
         keyword_terms = None
+        alias_keywords = ()
         ranking_query = query
         if sentinel is not None:
             search_query = sentinel['query']
             keyword_terms = sentinel['keywords'] or None
+            alias_keywords = sentinel.get('alias_keywords', ())
             if sentinel['reason'] == 'address_only':
                 keyword_terms = []
             if search_query != query:
                 ranking_query = f'检索句：{search_query}\n用户原话（保留语气和态度）：{query}'
         coarse = ThreeRouteSearch(self.store,self.settings).search(
             search_query, embedder=embedder, cleaner=cleaner, diagnostics=stats,
-            check_time=check_time, keyword_terms=keyword_terms)
+            check_time=check_time, keyword_terms=keyword_terms, alias_keywords=alias_keywords)
         # A deadline during parent lookup can still use independent cards.
         independent = [row for row in coarse if row['archive_reason'] is None and row['parent_reflection_id'] is None]
         checkpoint(independent[:5])

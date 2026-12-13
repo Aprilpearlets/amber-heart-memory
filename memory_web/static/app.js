@@ -1,7 +1,7 @@
 import {coreMemoryPage, memosPage} from "./memos.js?v=41";
 import {importsPage} from "./imports.js?v=81";
 import {readPersonaFile} from "./persona-file.js?v=1";
-import {MANUAL} from "./manual.js?v=9";
+import {MANUAL} from "./manual.js?v=10";
 import {MODEL_ROLES_PATH, modelSettingsPage} from "./model-settings.js?v=17";
 
 const basePath = new URL(import.meta.url).pathname.replace(
@@ -1116,8 +1116,19 @@ function notesHTML(text) {
   const inline = (value) => esc(value).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>");
   let html = "";
   let list = false;
+  let fold = false;
   for (const raw of text.split("\n")) {
     const line = raw.trim();
+    // "+++ 标题" opens a collapsed appendix; a bare "+++" closes it.
+    if (line.startsWith("+++")) {
+      if (list) html += "</ul>";
+      list = false;
+      const title = line.slice(3).trim();
+      if (fold) html += "</details>";
+      fold = Boolean(title);
+      if (title) html += `<details class="notes-fold"><summary>${inline(title)}</summary>`;
+      continue;
+    }
     const item = /^[-*]\s+(.*)$/.exec(line);
     if (item) {
       if (!list) html += "<ul>";
@@ -1129,7 +1140,7 @@ function notesHTML(text) {
     list = false;
     if (line) html += `<p>${inline(line.replace(/^#+\s*/, ""))}</p>`;
   }
-  return html + (list ? "</ul>" : "");
+  return html + (list ? "</ul>" : "") + (fold ? "</details>" : "");
 }
 function openUpdate(update) {
   if ($("#update-dialog")) return;
@@ -1692,12 +1703,9 @@ async function finishInitialize() {
   message("空间已创建，可以开始使用");
   await navigate("overview", false);
 }
-function receiptLabel(receipt, memoryId = null) {
-  if (receipt.status === "reported_unused") return "模型报告未使用";
-  if (receipt.status === "reported" && (memoryId === null || (receipt.reported_ids || []).includes(memoryId))) return "模型报告使用";
-  if (receipt.status === "judged" && (memoryId === null || (receipt.reported_ids || []).includes(memoryId))) return "夜间补判使用";
-  if (receipt.status === "judged" || receipt.status === "judged_unused") return "夜间补判未使用";
-  return "未报告";
+// Only a card TA actually used gets a mark; unused or unreported cards stay unmarked.
+function usedByAssistant(receipt, memoryId) {
+  return ["reported", "judged"].includes(receipt.status) && (receipt.reported_ids || []).includes(memoryId);
 }
 const bodyText = (parts) => (parts || []).map((part) => part.type === "text" ? part.text : "[曾发送图片，图片内容未保留]").join("");
 const shortTime = (value) => value ? value.slice(5, 16).replace("T", " ") : "";
@@ -1912,7 +1920,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
             const date = child.source_date ? `<time datetime="${esc(child.source_date)}">${esc(child.source_date)}</time>` : "";
             return `<details class="recalled-source"><summary>${esc(label)}${date}</summary><p>${esc(child.content)}</p></details>`;
           }).join("");
-          return `<div class="recalled-card"><h3>${esc(card.title || "未命名卡片")}<span class="receipt-label">${receiptLabel(receipt, card.memory_id)}</span></h3><p>${esc(card.content)}</p>${sources}</div>`;
+          return `<div class="recalled-card"><h3>${esc(card.title || "未命名卡片")}${usedByAssistant(receipt, card.memory_id) ? '<span class="receipt-label used">TA 用了</span>' : ""}</h3><p>${esc(card.content)}</p>${sources}</div>`;
         }).join("");
         target.innerHTML = `${status ? `<p class="meta">${esc(status)}</p>` : ""}${problems ? `<p class="meta recall-problems">${problems}</p>` : ""}${cards || '<p class="muted">本轮没有注入卡片。</p>'}`;
         target.insertAdjacentHTML("afterbegin", sentinelDetail(snapshot.sentinel));
@@ -2252,7 +2260,7 @@ function settingContent(page, config) {
   switch (page) {
     case "set-export": {
       const exportURL = appPath(url("/memory-export"));
-      const row = (href, label, note) => `<a class="setting-row export-row" href="${href}" download><span class="export-label"><span>${label}</span><span class="meta">${note}</span></span><span class="setting-chevron" aria-hidden="true">›</span></a>`;
+      const row = (href, label, note) => `<div class="setting-row export-row"><span class="export-label"><span>${label}</span><span class="meta">${note}</span></span><a class="export-download" href="${href}" download aria-label="下载${label.replace("导出为 ", "")}">下载</a></div>`;
       return `<p class="muted">把这个记忆空间的内容下载到手机或电脑上，自己留一份。</p>
       <div class="export-options">${row(exportURL, "导出为 Markdown", "人设、核心记忆、记忆卡、日记和聊天原话，可以再导回琥珀之心")}${row(`${exportURL}?format=json`, "导出为 JSON", "结构化格式，方便程序或 AI 处理")}</div>`;
     }
@@ -2310,13 +2318,13 @@ function settingContent(page, config) {
       return `<form id="sentinel-form">
       <div class="sentinel-card">
         <label class="check" for="sentinel-enabled"><input id="sentinel-enabled" type="checkbox" name="enabled" ${config.sentinel.enabled ? "checked" : ""}>开启哨兵</label>
-        <p class="muted sentinel-explanation">找记忆前，先把你话里省略的意思补完整，找得更准。每轮会多调用一次哨兵模型。<a href="${pageURL("set-manual", "哨兵")}" data-go="set-manual" data-chapter="哨兵">怎么用、选哪个模型 ›</a></p>
+        <p class="muted sentinel-explanation">找记忆前，先把话里省略的意思补完整，找得更准。每轮会多调用一次哨兵模型。<a href="${pageURL("set-manual", "哨兵")}" data-go="set-manual" data-chapter="哨兵">怎么用、选哪个模型 ›</a></p>
         <p id="sentinel-model-warning" role="status" hidden>还没选哨兵模型，<a href="${pageURL("set-models", "work")}" data-go="set-models" data-chapter="work">去模型配置</a></p>
       </div>
       <div class="sentinel-card sentinel-names">
         <label for="sentinel-names">叫法对照（选填）</label>
-        <p class="muted" id="sentinel-names-help">填你平时说的外号、简称，左边是叫法，右边是它指的人或东西。不填也能用。</p>
-        <textarea id="sentinel-names" name="names" rows="5" aria-describedby="sentinel-names-help" placeholder="那男的 = 前男友阿杰&#10;糯米 = 家里那只橘猫&#10;阿财 = 阳台上那盆发财树&#10;老地方 = 公司楼下的咖啡店&#10;小白 = 我那辆白色电动车">${esc(config.sentinel.names)}</textarea>
+        <p class="muted" id="sentinel-names-help">填常说的外号、简称：左边写叫法，右边写对应的人或东西，可以写几个，用顿号隔开。提到左边的叫法时，也会顺带搜右边的名字，再由排序挑出真正相关的。不填也能用。</p>
+        <textarea id="sentinel-names" name="names" rows="5" aria-describedby="sentinel-names-help" placeholder="闺蜜 = 小鹿、阿梨&#10;糯米 = 家里那只橘猫&#10;阿财 = 阳台上那盆发财树&#10;老地方 = 公司楼下的咖啡店&#10;小白 = 我那辆白色电动车">${esc(config.sentinel.names)}</textarea>
         ${saveStatusHTML()}
       </div></form>`;
   }
