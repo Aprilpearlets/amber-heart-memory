@@ -167,6 +167,64 @@ class WebImportTests(DatabaseTestCase):
         self.assertIn("# 聊天原话（只包含最近 30 天）", response.text)
         self.assertIn("\n".join(MEMORY_EXPORT_MARKERS), response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(guest.get(path, params={"format": "json"}).status_code, 401)
+        self.assertEqual(self.http.get(path, params={"format": "zip"}).status_code, 422)
+        empty = self.http.get(path, params={"format": "json"}).json()
+        self.assertEqual((empty["memories"], empty["links"]), ([], []))
+
+    def test_memory_json_download_matches_operit_export_fields_and_dates(self):
+        now = datetime.fromisoformat("2026-12-04T18:00:00.456789+00:00")
+        self.application.state.daily.clock = lambda: now
+        created = "2026-01-04T18:30:14.987654+08:00"
+        updated = "2026-02-02T10:11:12.123456+08:00"
+        title = '  初次见面 "测试"  '
+        content = "正文第一行\r\n正文第二行 😀"
+        with connect(self.owner) as connection:
+            topic = connection.execute(
+                "SELECT id, name FROM memory_core.topics WHERE bot_id='one' ORDER BY id LIMIT 1"
+            ).fetchone()
+            cards = connection.execute(
+                """INSERT INTO memory_core.memory_items
+                    (bot_id, title, content, source_date, is_milestone, primary_topic_id,
+                     archive_reason, archived_at, created_at, updated_at)
+                    VALUES ('one', %s, %s, '2025-03-14', true, %s, 'decay', %s, %s, %s),
+                           ('one', '只有月份', '月正文', '2025-04', false, NULL, NULL, NULL, %s, %s),
+                           ('one', '只有年份', '年正文', '2025', false, NULL, NULL, NULL, %s, %s),
+                           ('one', NULL, '无日期正文', NULL, false, NULL, NULL, NULL, %s, NULL),
+                           ('two', '别的空间', '别的空间正文', NULL, false, NULL, NULL, NULL, %s, NULL)
+                    RETURNING id, bot_id""",
+                (title, content, topic["id"], updated, created, updated,
+                 created, updated, created, updated, created, created),
+            ).fetchall()
+
+        path = "/api/spaces/one/memory-export?format=json"
+        response = self.http.get(path)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["content-type"], "application/json")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertIn("合成助手-2026-12-05.json", unquote(response.headers["content-disposition"]))
+        data = response.json()
+        expected_cards = (
+            (title, content, topic["name"], 1741881600000, 1769998272123, ["里程碑", "已归档"]),
+            ("只有月份", "月正文", None, 1743436800000, 1769998272123, []),
+            ("只有年份", "年正文", None, 1735660800000, 1769998272123, []),
+            ("", "无日期正文", None, 1767522614987, 1767522614987, []),
+        )
+        self.assertEqual(data, dict(
+            memories=[dict(
+                uuid=f"amber-heart-{card['id']}", title=title, content=content,
+                contentType="text/plain", source="unknown", credibility=0.5, importance=0.5,
+                folderPath=folder, createdAt=created, updatedAt=updated, tagNames=tags,
+            ) for card, (title, content, folder, created, updated, tags) in zip(
+                (card for card in cards if card["bot_id"] == "one"), expected_cards, strict=True
+            )],
+            links=[], exportDate=1796407200456, version="1.0",
+        ))
+        stamps = [data["exportDate"]]
+        for card in data["memories"]:
+            stamps.extend((card["createdAt"], card["updatedAt"]))
+        self.assertTrue(all(type(stamp) is int for stamp in stamps))
+        self.assertEqual(self.http.get(path).json(), data)
 
     def test_memory_download_has_scoped_sections_and_cards_preview_in_same_space(self):
         now = datetime.fromisoformat("2026-12-04T18:00:00+00:00")
@@ -207,6 +265,9 @@ class WebImportTests(DatabaseTestCase):
             self.assertIn(content, source)
         self.assertNotIn("超期原话", source)
         self.assertNotIn("串空间检查", source)
+        json_export = self.http.get("/api/spaces/one/memory-export?format=json").json()
+        self.assertCountEqual((card["title"] for card in json_export["memories"]),
+                              ("无日期卡", "后来的卡", "较早的卡"))
         start, end = MEMORY_EXPORT_MARKERS
         cards = source.split(f"\n{start}\n", 1)[1].split(f"\n{end}\n", 1)[0]
         self.assertEqual([line for line in cards.splitlines() if line.startswith("## ")],

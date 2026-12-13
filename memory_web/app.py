@@ -514,9 +514,9 @@ def create_app(
         model=daily.extraction_models,clock=daily_clock,embedder=embedder,embedding_model=model_name)
 
     @app.get("/api/spaces/{space}/memory-export")
-    def memory_export(space: str):
+    def memory_export(space: str, format: Literal["markdown", "json"] = "markdown"):
         require_space(space)
-        return download_memory(settings.dsn, space, version, daily.clock(), installed["settings"]["timezone"])
+        return download_memory(settings.dsn, space, version, daily.clock(), installed["settings"]["timezone"], format)
 
     @app.get('/api/spaces/{space}/access-key')
     def access_key(space: str):

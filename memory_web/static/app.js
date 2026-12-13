@@ -2002,7 +2002,8 @@ async function settingsPage(main, initialize, epoch, read) {
   const spaceSection = state.spaces.length > 1
     ? `<label class="space-settings"><span>记忆空间</span><select id="space">${state.spaces.map((space) => `<option value="${esc(space.id)}" ${space.id === state.space ? "selected" : ""}>${esc(space.name)}</option>`).join("")}</select></label>`
     : "";
-  const exportRow = `<a class="setting-row" href="${appPath(url("/memory-export"))}" download><span>导出记忆</span></a>`;
+  const exportURL = appPath(url("/memory-export"));
+  const exportRow = `<div class="setting-row memory-export"><a href="${exportURL}" download>导出记忆</a><a class="meta" href="${exportURL}?format=json" aria-describedby="memory-json-help" download>导出为 JSON</a><span class="meta" id="memory-json-help">结构化格式，方便程序或 AI 处理</span></div>`;
   const groups = SETTINGS_GROUPS.map(([title, pages]) => `<section class="settings-group"><h2>${title}</h2>${Object.entries(pages).map(([page, [label]]) =>
     `<a class="setting-row" href="${pageURL(page)}" data-go="${page}"><span>${label}</span><span class="setting-chevron" aria-hidden="true">›</span></a>`).join("")}${title === "记忆" ? exportRow : ""}</section>`).join("");
   main.innerHTML = `${spaceSection}<nav class="settings-groups" aria-label="设置项目">${groups}</nav>${logoutHTML()}${config.version ? `<p class="meta app-version">当前版本 v${esc(config.version)}</p>` : ""}`;

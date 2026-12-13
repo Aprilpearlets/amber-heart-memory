@@ -1,6 +1,8 @@
-"""Read the current space as a human-readable Markdown download."""
+"""Stream Markdown or structured memory cards from the current space."""
 
+from datetime import date, datetime, time, timedelta, timezone
 from html import escape
+import json
 import re
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -13,6 +15,10 @@ from memory_core.imports.import_formats import MEMORY_EXPORT_MARKERS, UNDATED_ME
 from memory_core.storage.db import connect
 from memory_core.storage.schema import CONVERSATION_VERSION, DIARY_VERSION
 from memory_core.storage.space import read_policy
+
+
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+MILLISECOND = timedelta(milliseconds=1)
 
 
 def rows(connection, name, query, params):
@@ -102,11 +108,54 @@ def markdown(dsn, space, version, policy, now, zone):
             yield "暂无\n"
 
 
-class MarkdownDownload(StreamingResponse):
-    def __init__(self, chunks, filename, day):
+def card_dates(card, zone):
+    created = datetime.fromisoformat(card["created_at"])
+    updated = datetime.fromisoformat(card["updated_at"]) if card["updated_at"] else created
+    if source := card["source_date"]:
+        # A YYYY or YYYY-MM source date represents the start of that period.
+        source += "-01" * (2 - source.count("-"))
+        try:
+            day = date.fromisoformat(source)
+        except ValueError:
+            pass  # Older data may contain a source date that cannot be converted.
+        else:
+            created = datetime.combine(day, time.min, zone)
+    return (created - EPOCH) // MILLISECOND, (updated - EPOCH) // MILLISECOND
+
+
+def json_cards(dsn, space, now, zone):
+    yield '{"memories":['
+    with connect(dsn) as connection:
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        cards = rows(connection, "export_json_cards", """SELECT m.id, m.title, m.content,
+            m.source_date, m.created_at, m.updated_at, m.is_milestone, m.archived_at,
+            t.name AS folder_path
+            FROM memory_core.memory_items m
+            LEFT JOIN memory_core.topics t ON t.id=m.primary_topic_id AND t.bot_id=m.bot_id
+            WHERE m.bot_id=%s ORDER BY m.id""", (space,))
+        for index, card in enumerate(cards):
+            created, updated = card_dates(card, zone)
+            tags = []
+            if card["is_milestone"]:
+                tags.append("里程碑")
+            if card["archived_at"]:
+                tags.append("已归档")
+            item = dict(
+                uuid=f"amber-heart-{card['id']}", title=card["title"] or "", content=card["content"],
+                contentType="text/plain", source="unknown", credibility=0.5, importance=0.5,
+                folderPath=card["folder_path"], createdAt=created, updatedAt=updated, tagNames=tags,
+            )
+            separator = ",\n" if index else "\n"
+            yield separator + json.dumps(item, ensure_ascii=False)
+    exported = (now - EPOCH) // MILLISECOND
+    yield f'\n], "links": [], "exportDate": {exported}, "version": "1.0"}}\n'
+
+
+class MemoryDownload(StreamingResponse):
+    def __init__(self, chunks, filename, day, extension, media_type):
         self.chunks = chunks
-        super().__init__(chunks, media_type="text/markdown", headers={
-            "Content-Disposition": f'attachment; filename="amber-heart-{day}.md"; filename*=UTF-8\'\'{quote(filename, safe="")}',
+        super().__init__(chunks, media_type=media_type, headers={
+            "Content-Disposition": f'attachment; filename="amber-heart-{day}.{extension}"; filename*=UTF-8\'\'{quote(filename, safe="")}',
             "Cache-Control": "no-store",
         })
 
@@ -119,11 +168,17 @@ class MarkdownDownload(StreamingResponse):
                 await run_in_threadpool(self.chunks.close)
 
 
-def download_memory(dsn, space, version, now, timezone_name):
+def download_memory(dsn, space, version, now, timezone_name, file_format="markdown"):
     with connect(dsn) as connection:
         policy = read_policy(connection, space)
     zone = ZoneInfo(timezone_name)
     day = now.astimezone(zone).date()
     name = policy["participants"]["assistant"]["name"]
     name = re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]', "_", name)[:50].strip(" .") or "记忆空间"
-    return MarkdownDownload(markdown(dsn, space, version, policy, now, zone), f"琥珀之心-{name}-{day}.md", day)
+    if file_format == "json":
+        chunks = json_cards(dsn, space, now, zone)
+        extension, media_type = "json", "application/json"
+    else:
+        chunks = markdown(dsn, space, version, policy, now, zone)
+        extension, media_type = "md", "text/markdown"
+    return MemoryDownload(chunks, f"琥珀之心-{name}-{day}.{extension}", day, extension, media_type)

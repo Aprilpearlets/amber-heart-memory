@@ -210,6 +210,9 @@ label.milestone { font-size: 11px; gap: 6px; line-height: 1.6; }
 button.setting-row { border: 0; border-radius: 0; background: transparent; text-align: start; }
 button.setting-row:not(:disabled):hover { background: transparent; color: #984f58; }
 .setting-row + .setting-row { border-top: 1px solid var(--line); }
+.memory-export { justify-content: flex-start; flex-wrap: wrap; gap: 0 12px; }
+.memory-export a { display: inline-flex; align-items: center; min-height: 36px; white-space: nowrap; }
+.memory-export a.meta { color: var(--focus); text-decoration: underline; text-underline-offset: 3px; }
 .setting-end { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .setting-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
 .setting-chevron { flex: 0 0 auto; color: var(--muted); font-size: 18px; line-height: 1; }
