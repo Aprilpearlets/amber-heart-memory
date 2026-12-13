@@ -394,7 +394,8 @@ button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding:
   opacity: 0; font-size: 16px; cursor: pointer;
 }
 .conversation-date input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; cursor: pointer; }
-.conversation-jump-bar { margin-top: 5px; }
+/* Isolate the small sticky date label from the scrolling list during a jump on iOS. */
+.conversation-jump-bar { margin-top: 5px; transform: translateZ(0); }
 #main.conversation-selecting { padding-bottom: 80px; }
 .conversation-selecting .conversation-turn { position: relative; padding-inline-start: 44px; }
 .conversation-select { display: none; }

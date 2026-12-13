@@ -1834,9 +1834,10 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   const dateInput = $("input", dateAction);
   // On iPhone each tap updates the value. Dismissing the native calendar blurs the field.
   const commitDateOnBlur = /iPhone|iPod/.test(navigator.userAgent);
-  const pickingDate = () => commitDateOnBlur && document.activeElement === dateInput;
   const jumpBar = $(".conversation-jump-bar");
-  const jumpStatus = $(".conversation-jump-status", jumpBar);
+  // Keep the same text node in the sticky header across date jumps.
+  const jumpText = document.createTextNode("");
+  $(".conversation-jump-status", jumpBar).replaceChildren(jumpText);
   const actionMenu = $(".conversation-menu-wrap");
   const menuButton = $(".conversation-menu-button", actionMenu);
   const menu = $(".conversation-menu", actionMenu);
@@ -2004,36 +2005,6 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   let summaryState, summaryPoll, displayedAttempt, queuedRetryUntil = 0;
   const currentPage = () => epoch === state.epoch && list.isConnected;
   const distanceFromBottom = () => document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
-  let dateRequest = 0, displayedDateRequest = 0, refreshingDates = false;
-  function updateDateRange(range, request) {
-    // A background refresh can finish after a newer page request.
-    if (request < displayedDateRequest || pickingDate()) return;
-    displayedDateRequest = request;
-    if (range) {
-      dateInput.min = range.min;
-      dateInput.max = range.max;
-    } else {
-      dateInput.removeAttribute("min");
-      dateInput.removeAttribute("max");
-    }
-  }
-  async function readHistory(params, current, notifyAuth = current) {
-    const request = ++dateRequest;
-    const page = await api(historyPath(params), {notifyAuth});
-    if (current()) updateDateRange(page.date_range, request);
-    return page;
-  }
-  async function refreshDates() {
-    if (!currentPage() || document.hidden || refreshingDates || pickingDate()) return;
-    refreshingDates = true;
-    try {
-      await readHistory({dates_only: true}, currentPage, () => false);
-    } catch {
-      // Keep the last known range while the connection is unavailable.
-    } finally {
-      refreshingDates = false;
-    }
-  }
   function renderSummaryState({keepBottom = false} = {}) {
     const atBottom = keepBottom && !anchor && distanceFromBottom() <= 2;
     const attempt = summaryState?.attempt;
@@ -2315,15 +2286,11 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     timelineResize.disconnect();
     window.removeEventListener("scroll", updateLatest);
     window.removeEventListener("resize", updateLatest);
-    document.removeEventListener("visibilitychange", refreshDates);
-    clearInterval(dateRefreshTimer);
   });
   timelineResize.observe(main);
   timelineResize.observe(main.parentElement);
   window.addEventListener("scroll", updateLatest, {passive: true});
   window.addEventListener("resize", updateLatest);
-  document.addEventListener("visibilitychange", refreshDates);
-  const dateRefreshTimer = setInterval(refreshDates, 30_000);
 
   const paging = new Set();
   let timelineRevision = 0, moving = false;
@@ -2388,7 +2355,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
       marker.textContent = direction === "before" ? "正在读取更早的对话…" : "正在读取更新的对话…";
     });
     try {
-      const page = await readHistory({[direction]: cursor}, current);
+      const page = await api(historyPath({[direction]: cursor}), {notifyAuth: current});
       if (!current()) return;
       const next = direction === "before" ? page.has_more && page.next_before : page.has_newer && page.next_after;
       preserveScroll(() => {
@@ -2416,8 +2383,9 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     renderSummaryState();
     if (anchor) {
       const actualDate = chineseDate(anchor.date);
-      jumpStatus.textContent = chosenDate && anchor.date !== chosenDate
+      const label = chosenDate && anchor.date !== chosenDate
         ? `这天没有聊天，已跳到 ${actualDate}。` : actualDate;
+      if (jumpText.data !== label) jumpText.data = label;
     }
     updateActions();
     setCursor("before", page.has_more ? page.next_before : null);
@@ -2427,7 +2395,10 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
       if (turn) {
         const target = chosenDate ? turn.closest(".conversation-day") : turn;
         const stickyBottom = pageHead.offsetHeight + parseFloat(getComputedStyle(pageHead).top);
-        window.scrollTo(0, window.scrollY + target.getBoundingClientRect().top - stickyBottom);
+        // A short final day cannot reach the header. Aim directly at the reachable bottom.
+        const top = window.scrollY + target.getBoundingClientRect().top - stickyBottom;
+        const bottom = document.documentElement.scrollHeight - window.innerHeight;
+        window.scrollTo(0, Math.max(0, Math.min(top, bottom)));
       }
     } else {
       window.scrollTo(0, document.documentElement.scrollHeight);
@@ -2446,21 +2417,21 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     paging.clear();
     toggle.disabled = supplementToggle.disabled = latest.disabled = true;
     try {
-      let page = await readHistory(params, current);
+      let page = await api(historyPath(params), {notifyAuth: current});
       if (!current()) return;
       if (params.date && !page.anchor) {
         if (!fallbackLatest) {
           message("这一天及之后没有聊天记录。");
           return;
         }
-        page = await readHistory({}, current);
+        page = await api(historyPath(), {notifyAuth: current});
         if (!current()) return;
       }
       // A date window starts at its anchor, so the top marker would immediately load
       // the previous page. Include it before the first paint and position only once.
       if (params.date && page.anchor && page.has_more) {
         // If preloading fails, the original marker can retry the older page.
-        const older = await readHistory({before: page.next_before}, current).catch(() => null);
+        const older = await api(historyPath({before: page.next_before}), {notifyAuth: current}).catch(() => null);
         if (!current()) return;
         if (older) {
           page = {
@@ -2472,7 +2443,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
         }
       }
       // The user may already have reopened the picker while this request was in flight.
-      if (pickingDate()) return;
+      if (commitDateOnBlur && document.activeElement === dateInput) return;
       renderTimeline(page, params.date);
       const target = page.anchor ? `?at=${page.anchor.position_id}` : "";
       history.replaceState({}, "", pageURL("conversations") + target);
@@ -2490,9 +2461,8 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   dateAction.onpointerdown = dateInput.onfocus = keepView;
   function commitDate() {
     const date = dateInput.value;
-    const valid = dateInput.validity.valid;
     dateInput.value = "";
-    if (date && valid && !mode) void moveTimeline({date});
+    if (date && !mode) void moveTimeline({date});
   }
   if (commitDateOnBlur) dateInput.onblur = commitDate;
   else dateInput.onchange = commitDate;
@@ -2507,7 +2477,6 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     window.scrollTo({top: document.documentElement.scrollHeight, behavior: reducedMotion ? "instant" : "smooth"});
     updateLatest();
   };
-  updateDateRange(data.date_range, 0);
   renderTimeline(data);
   void refreshSummaryStatus();
   if (canSupplement) {

@@ -400,15 +400,23 @@ def conversation_scrollback(page):
     status_reads_after_retry = 0
     requested = []
 
+    december = [turn(p, "2026-12-01") for p in range(31, 51)] + [turn(51, "2026-12-12")]
+
     def fulfil(route):
         requested.append(route.request.url)
         query = parse_qs(urlsplit(route.request.url).query)
-        date_range = {"min": "2026-11-13", "max": "2026-11-16"}
-        if "dates_only" in query:
-            route.fulfill(json={"date_range": date_range})
-            return
         anchor, has_newer = None, False
-        if query.get("date") == ["2026-11-15"]:
+        if query.get("date") == ["2026-12-01"]:
+            items, more, has_newer = december[:-1], False, True
+            anchor = dict(position_id=31, date="2026-12-01")
+        elif query.get("date") == ["2026-12-12"]:
+            items, more = december[-1:], True
+            anchor = dict(position_id=51, date="2026-12-12")
+        elif query.get("after") == ["50"]:
+            items, more = december[-1:], True
+        elif query.get("before") == ["51"]:
+            items, more, has_newer = december[:-1], False, True
+        elif query.get("date") == ["2026-11-15"]:
             items, more = newest[3:], True
             anchor = dict(position_id=14, date="2026-11-16")
         elif query.get("date") == ["2026-11-13"]:
@@ -423,7 +431,8 @@ def conversation_scrollback(page):
             more = True
         else:
             items, more = newest, True
-        route.fulfill(json=dict(items=items, total=25, has_more=more, size=20, anchor=anchor, date_range=date_range,
+        total = len(december) if items[0]["position_id"] >= 31 else len(older) + len(newest)
+        route.fulfill(json=dict(items=items, total=total, has_more=more, size=20, anchor=anchor,
                                 next_before=items[0]["position_id"], has_newer=has_newer,
                                 next_after=items[-1]["position_id"]))
 
@@ -456,8 +465,6 @@ def conversation_scrollback(page):
     page.wait_for_function(at_bottom)
     expect(back_to_latest).to_be_hidden()
     date_input = page.locator(".conversation-date input")
-    expect(date_input).to_have_attribute("min", "2026-11-13")
-    expect(date_input).to_have_attribute("max", "2026-11-16")
     assert date_input.evaluate("""input => {
         const box = input.getBoundingClientRect();
         const icon = input.parentElement.getBoundingClientRect();
@@ -578,6 +585,38 @@ def conversation_scrollback(page):
     expect(page.locator('[data-turn="30"]')).to_have_count(1)
     page.wait_for_function(at_bottom)
     expect(back_to_latest).to_be_hidden()
+
+    # The last day has just one short turn. The previous page and the final date
+    # must appear together, with one in-place label update and no overshoot.
+    date_input.focus()
+    date_input.fill("2026-12-01")
+    date_input.blur()
+    expect(jump_status).to_have_text("2026年12月1日")
+    date_input.focus()
+    date_input.fill("2026-12-12")
+    jump_status.evaluate("""status => {
+        const changes = [], targets = [];
+        const observer = new MutationObserver(records => changes.push(...records.map(r => r.type)));
+        observer.observe(status.parentElement, {subtree: true, childList: true, characterData: true,
+                                                attributeFilter: ["hidden"]});
+        const scroll = window.scrollTo;
+        window.scrollTo = (x, y) => {
+            targets.push(y - (document.documentElement.scrollHeight - innerHeight));
+            scroll.call(window, x, y);
+        };
+        window.finishDateJump = () => {
+            observer.disconnect();
+            window.scrollTo = scroll;
+            delete window.finishDateJump;
+            return {changes, targets};
+        };
+    }""")
+    date_input.blur()
+    expect(jump_status).to_have_text("2026年12月12日")
+    expect(page.locator(".conversation-turn")).to_have_count(21)
+    page.wait_for_function(at_bottom)
+    expect(back_to_latest).to_be_hidden()
+    assert page.evaluate("window.finishDateJump()") == {"changes": ["characterData"], "targets": [0]}
 
     page.unroute(listing, fulfil)
     page.unroute(status_path)
