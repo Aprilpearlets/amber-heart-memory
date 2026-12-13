@@ -16,7 +16,7 @@ const ROLE_NOTES = {
   recent_notes_tidy: "整理记忆书签",
   receipt_judge: "每晚补判 TA 用到了哪些记忆",
   image_description: "把图片转成文字记下，要选能识图的模型",
-  sentinel: "把你没说全的话补完整再找记忆，推荐 Gemini 3.8 Flash",
+  sentinel: "把你没说全的话补完整再找记忆",
   keyword: "从你的话里找出搜记忆用的词；开了哨兵时由哨兵代劳",
   final_rerank: "从搜到的记忆里挑出这一轮要用的",
 };
