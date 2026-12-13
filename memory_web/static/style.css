@@ -46,6 +46,7 @@ input, textarea, select { max-width: 100%; min-width: 0; border: 1px solid var(-
 input { min-height: 34px; line-height: 1.5; }
 input:not([type="checkbox"]), textarea { width: 100%; }
 input::placeholder, textarea::placeholder { color: var(--muted); }
+input:focus::placeholder, textarea:focus::placeholder { color: transparent; }
 textarea { line-height: 1.8; min-height: 80px; resize: vertical; }
 select { appearance: none; -webkit-appearance: none; min-height: 44px; padding: 7px 32px 7px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background-color: transparent; background-image: var(--caret-up), var(--caret-down), var(--caret-down), var(--caret-up); background-size: 5px 5px; background-repeat: no-repeat; background-position: right 16px top calc(50% - 4px), right 11px top calc(50% - 4px), right 16px top calc(50% + 2px), right 11px top calc(50% + 2px); }
 input[type="checkbox"] { accent-color: var(--pink); width: 18px; height: 18px; min-height: 0; flex-shrink: 0; margin: 0; }
