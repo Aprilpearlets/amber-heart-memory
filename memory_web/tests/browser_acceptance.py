@@ -612,7 +612,7 @@ def hosted_pages(page, capture):
     expect(tools.locator('.conversation-message.assistant')).to_have_count(1)
     expect(tools.locator('.conversation-recall')).to_have_count(0)
     summarized = page.locator('.conversation-turn').filter(has_text='接着聊接下来的计划。')
-    expect(summarized.locator(".history-omitted")).to_contain_text("已告诉 TA")
+    expect(summarized.locator(".history-omitted")).to_contain_text("已提醒 TA 前面有省略")
     # Summaries live on their own page; the chat view does not list them per turn.
     expect(summarized.locator(".round-summaries")).to_have_count(0)
     # The assistant is shown by its configured name, not a generic "AI".

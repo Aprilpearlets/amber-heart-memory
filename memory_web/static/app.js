@@ -1848,7 +1848,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     const active = ["pending", "generating"].includes(turn.generation_state);
     const select = `<button type="button" class="conversation-select" data-position="${turn.position_id}" data-turn-id="${turn.id}" data-can-delete="${!active}" data-can-supplement="${Boolean(turn.supplementable)}" aria-label="选择聊天轮次 ${turn.position_id}" aria-pressed="false"${active ? " disabled" : ""}></button>`;
     const turnStatus = turn.generation_state === "incomplete" && incompleteMessage ? "" : status[turn.generation_state];
-    return `<article class="conversation-turn" data-turn="${turn.id}" data-business-day="${esc(turn.business_date)}" data-summarized="${Boolean(turn.summarized)}">${select}${turn.history_omitted?.turns ? `<p class="conversation-state history-omitted">本轮省略了较早的 ${turn.history_omitted.turns} 轮原话（${turn.history_omitted.messages} 条），已告诉 TA。</p>` : ""}${events.map(event => event.html).join("")}${turnStatus ? `<p class="conversation-state">${turnStatus}</p>` : ""}</article>`;
+    return `<article class="conversation-turn" data-turn="${turn.id}" data-business-day="${esc(turn.business_date)}" data-summarized="${Boolean(turn.summarized)}">${select}${turn.history_omitted?.turns ? `<p class="conversation-state history-omitted">原话太长，这轮最早的 ${turn.history_omitted.turns} 轮没发给 TA（已提醒 TA 前面有省略）。写好摘要后会接上。</p>` : ""}${events.map(event => event.html).join("")}${turnStatus ? `<p class="conversation-state">${turnStatus}</p>` : ""}</article>`;
   }
   function daysHTML(items) {
     const days = new Map();
