@@ -439,5 +439,6 @@ export async function modelSettingsPage(main, deps) {
       selectTab(TABS[next][0], true);
     };
   });
-  await selectTab("platforms");
+  const requested = new URLSearchParams(location.search).get("chapter");
+  await selectTab(TABS.some(([id]) => id === requested) ? requested : "platforms");
 }

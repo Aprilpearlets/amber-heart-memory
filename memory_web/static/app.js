@@ -142,6 +142,7 @@ const SETTINGS_GROUPS = [
     "set-review": ["自动入库", "AUTO APPROVAL"],
     "set-bookmarks": ["记忆书签", "BOOKMARKS"],
     "set-sentinel": ["哨兵", "RECALL SENTINEL"],
+    "set-export": ["导出记忆", "EXPORT"],
     "set-manual": ["记忆说明书", "MEMORY GUIDE"],
   }],
 ];
@@ -224,7 +225,7 @@ function pageFromPath() {
 function pageURL(page, chapter) {
   if (Object.hasOwn(SETTINGS_PAGES, page)) {
     const section = "/settings?section=" + page.slice(4);
-    return appPath(page === "set-manual" && chapter ? `${section}&chapter=${encodeURIComponent(chapter)}` : section);
+    return appPath((page === "set-manual" || page === "set-models") && chapter ? `${section}&chapter=${encodeURIComponent(chapter)}` : section);
   }
   return appPath("/" + page);
 }
@@ -875,7 +876,7 @@ async function overviewPage(main, epoch, read, fresh) {
       } else {
         const reason = {topic_summary_format_invalid: "模型没有按要求写总结", invalid_topic_summary_response: "模型没有按要求写总结", incomplete_topic_summary_response: "模型的回复没有写完"}[issue.code] || recallReason(issue.code);
         const detail = reason === "出错" ? "整理时遇到了问题" : reason;
-        message = `${label}：${esc(detail)}。请到「<a href="${pageURL("set-models")}" data-go="set-models">模型配置</a>」检查「记忆卡」用的模型和密钥。相关记忆都还在。`;
+        message = `${label}：${esc(detail)}。请到「<a href="${pageURL("set-models", "work")}" data-go="set-models" data-chapter="work">模型配置</a>」检查「记忆卡」用的模型和密钥。相关记忆都还在。`;
       }
       panel.insertAdjacentHTML(autoRetry ? "beforeend" : "beforebegin",
         `<p class="topic-summary-alert${autoRetry ? " auto-retry" : ""}">${message}</p>`);
@@ -1786,7 +1787,7 @@ function recallAdvice(step) {
   if (["embedding", "document_rerank"].includes(step)) {
     return "。这一步是安装时设定的，要改 .env 后重新运行 ./install.sh";
   }
-  return ` <a href="${pageURL("set-models")}" data-go="set-models">去模型配置</a>`;
+  return ` <a href="${pageURL("set-models", "work")}" data-go="set-models" data-chapter="work">去模型配置</a>`;
 }
 function sentinelDetail(sentinel) {
   if (!sentinel) return "";
@@ -2239,10 +2240,8 @@ async function settingsPage(main, initialize, epoch, read) {
   const spaceSection = state.spaces.length > 1
     ? `<label class="space-settings"><span>记忆空间</span><select id="space">${state.spaces.map((space) => `<option value="${esc(space.id)}" ${space.id === state.space ? "selected" : ""}>${esc(space.name)}</option>`).join("")}</select></label>`
     : "";
-  const exportURL = appPath(url("/memory-export"));
-  const exportRow = `<div class="setting-row memory-export"><a href="${exportURL}" download>导出记忆（含聊天原话）</a><a class="meta" href="${exportURL}?format=json" aria-describedby="memory-json-help" download>导出为 JSON</a><span class="meta" id="memory-json-help">结构化格式，方便程序或 AI 处理</span></div>`;
   const groups = SETTINGS_GROUPS.map(([title, pages]) => `<section class="settings-group"><h2>${title}</h2>${Object.entries(pages).map(([page, [label]]) =>
-    `<a class="setting-row" href="${pageURL(page)}" data-go="${page}"><span>${label}</span><span class="setting-chevron" aria-hidden="true">›</span></a>`).join("")}${title === "记忆" ? exportRow : ""}</section>`).join("");
+    `<a class="setting-row" href="${pageURL(page)}" data-go="${page}"><span>${label}</span><span class="setting-chevron" aria-hidden="true">›</span></a>`).join("")}</section>`).join("");
   main.innerHTML = `${spaceSection}<nav class="settings-groups" aria-label="设置项目">${groups}</nav>${logoutHTML()}${config.version ? `<p class="meta app-version">当前版本 v${esc(config.version)}</p>` : ""}`;
   wireGo(main);
   wireSpaceSelector();
@@ -2251,6 +2250,12 @@ async function settingsPage(main, initialize, epoch, read) {
 
 function settingContent(page, config) {
   switch (page) {
+    case "set-export": {
+      const exportURL = appPath(url("/memory-export"));
+      const row = (href, label, note) => `<a class="setting-row export-row" href="${href}" download><span class="export-label"><span>${label}</span><span class="meta">${note}</span></span><span class="setting-chevron" aria-hidden="true">›</span></a>`;
+      return `<p class="muted">把这个记忆空间的内容下载到手机或电脑上，自己留一份。</p>
+      <div class="export-options">${row(exportURL, "导出为 Markdown", "人设、核心记忆、记忆卡、日记和聊天原话，可以再导回琥珀之心")}${row(`${exportURL}?format=json`, "导出为 JSON", "结构化格式，方便程序或 AI 处理")}</div>`;
+    }
     case "set-together":
       return `<p class="muted">填写后，概览会显示“已经相伴 N 天”，相识那天算第 1 天。可以不填。</p>
       <form id="together-form" class="together">
@@ -2306,7 +2311,7 @@ function settingContent(page, config) {
       <div class="sentinel-card">
         <label class="check" for="sentinel-enabled"><input id="sentinel-enabled" type="checkbox" name="enabled" ${config.sentinel.enabled ? "checked" : ""}>开启哨兵</label>
         <p class="muted sentinel-explanation">找记忆前，先把你话里省略的意思补完整，找得更准。每轮会多调用一次哨兵模型。<a href="${pageURL("set-manual", "哨兵")}" data-go="set-manual" data-chapter="哨兵">怎么用、选哪个模型 ›</a></p>
-        <p id="sentinel-model-warning" role="status" hidden>还没选哨兵模型，<a href="${pageURL("set-models")}" data-go="set-models">去模型配置</a></p>
+        <p id="sentinel-model-warning" role="status" hidden>还没选哨兵模型，<a href="${pageURL("set-models", "work")}" data-go="set-models" data-chapter="work">去模型配置</a></p>
       </div>
       <div class="sentinel-card sentinel-names">
         <label for="sentinel-names">叫法对照（选填）</label>
