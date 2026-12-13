@@ -301,24 +301,33 @@ class ConversationHistory:
 
     def recall_cards(self, result):
         """Snapshot approved full text from this space, never trust a foreign ID."""
-        final = result.get("final", [])[:5]
-        identifiers = list(dict.fromkeys(r["memory_id"] for r in final))
+        final = {row["memory_id"]: row for row in result.get("final", [])[:5]}
+        identifiers = set(final)
+        for row in final.values():
+            identifiers.update(child["memory_id"] for child in row.get("attached_children", []))
         with connect(self.dsn) as c:
             rows = (
                 c.execute(
-                    """SELECT id AS memory_id,title,content,source_date,item_kind,experience_mode
+                    """SELECT id AS memory_id,title,content,source_date,item_kind,experience_mode,parent_reflection_id
                 FROM memory_core.memory_items WHERE bot_id=%s AND id=ANY(%s) AND archive_reason IS NULL""",
-                    (self.space_id, identifiers),
+                    (self.space_id, sorted(identifiers)),
                 ).fetchall()
                 if identifiers
                 else []
             )
         by_id = {r["memory_id"]: r for r in rows}
-        return [
-            dict(by_id[mid], number=i + 1)
-            for i, mid in enumerate(identifiers)
-            if mid in by_id
-        ]
+        parent_by_id = {mid: row.pop("parent_reflection_id") for mid, row in by_id.items()}
+        cards = []
+        for number, (mid, selected) in enumerate(final.items(), 1):
+            if mid not in by_id:
+                continue
+            card = dict(by_id[mid], number=number)
+            children = [by_id[child["memory_id"]] for child in selected.get("attached_children", [])
+                        if parent_by_id.get(child["memory_id"]) == mid]
+            if card["item_kind"] == "topic_summary" and children:
+                card["attached_children"] = children
+            cards.append(card)
+        return cards
 
     def save_context(self, record, body, source, recall):
         original = body["messages"][-1]

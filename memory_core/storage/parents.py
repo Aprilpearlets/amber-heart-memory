@@ -1,4 +1,6 @@
-"""Read existing summary decisions. No gardener execution or candidate refill."""
+"""Fold multiple recall hits from the same active summary before reranking."""
+
+from collections import Counter
 
 
 def replace_parents(store, candidates, diagnostics, *, check_time=None):
@@ -15,7 +17,9 @@ def replace_parents(store, candidates, diagnostics, *, check_time=None):
         diagnostics.setdefault('errors', {})['gardener_states'] = type(exc).__name__
         return candidates
     parents = {}
-    parent_ids = sorted({r['parent_reflection_id'] for r in states.values() if r['parent_reflection_id'] is not None})
+    parent_hits = Counter(row['parent_reflection_id'] for row in states.values()
+                          if row['parent_reflection_id'] is not None and row['archive_reason'] is None)
+    parent_ids = sorted(parent_hits)
     if parent_ids:
         if check_time is not None:
             check_time()
@@ -29,6 +33,9 @@ def replace_parents(store, candidates, diagnostics, *, check_time=None):
         child_id = candidate['memory_id']
         state = states.get(child_id, {})
         parent_id = state.get('parent_reflection_id')
+        if state.get('archive_reason') is not None:
+            counts['archived_dropped_count'] += 1
+            continue
         if parent_id is not None:
             parent = parents.get(parent_id)
             if parent is not None and parent.get('archive_reason') is not None:
@@ -37,13 +44,12 @@ def replace_parents(store, candidates, diagnostics, *, check_time=None):
             if parent is None:
                 counts['missing_parent_count'] += 1
                 row = dict(candidate)
+            elif parent_hits[parent_id] == 1:
+                row = dict(candidate)
             else:
                 row = {**candidate, **parent, 'memory_id': parent_id}
                 counts['replaced_count'] += 1
                 counts['matched_children'].setdefault(str(parent_id), []).append(child_id)
-        elif state.get('archive_reason') is not None:
-            counts['archived_dropped_count'] += 1
-            continue
         else:
             row = dict(candidate)
         mid = row['memory_id']

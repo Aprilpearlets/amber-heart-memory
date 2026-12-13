@@ -11,6 +11,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
+from ..conversations.chat_text import ATTACHED_SOURCES, attached_source_header
 from ..storage.clock import format_timestamp
 from ..conversations.conversation_rounds import lock_space_state
 from ..storage.db import connect
@@ -40,6 +41,12 @@ def render(round_):
     for card in round_["cards"]:
         lines.append("[{}] 标题：{}".format(card["number"], card.get("title") or "未命名"))
         lines.append("正文：" + _clip(card.get("content"), CARD_LIMIT))
+        children = card.get("attached_children", [])
+        if children:
+            lines.append(ATTACHED_SOURCES)
+            for child in children:
+                lines.append(attached_source_header(child))
+                lines.append(_clip(child["content"], CARD_LIMIT))
     lines.append("AI 回复：")
     lines.append(_clip(round_["reply"], REPLY_LIMIT))
     return "\n".join(lines)

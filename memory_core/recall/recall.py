@@ -17,6 +17,46 @@ from .search import ThreeRouteSearch
 from .search_store import SearchStore
 
 
+def _finalize_slots(selected, ranked, coarse, matched):
+    slots = list(selected[:5])
+    summaries = set()
+    for index, row in enumerate(slots):
+        if row['item_kind'] == 'topic_summary':
+            if len(summaries) == 2:
+                slots[index] = None
+            else:
+                summaries.add(row['memory_id'])
+
+    slots.extend([None] * (5 - len(slots)))
+    used = {row['memory_id'] for row in slots if row is not None}
+    # After independently ranked ordinary cards, reuse sources of unselected summaries.
+    reserve = {mid for parent, ids in matched.items() if int(parent) not in summaries for mid in ids}
+    ordinary = [row for row in ranked if row['item_kind'] == 'atomic']
+    ordinary.extend(row for row in coarse if row['memory_id'] in reserve)
+    spare = iter(ordinary)
+    for index, row in enumerate(slots):
+        if row is None:
+            replacement = next((card for card in spare if card['memory_id'] not in used), None)
+            if replacement is not None:
+                used.add(replacement['memory_id'])
+                slots[index] = replacement
+
+    sources = {row['memory_id']: row for row in coarse}
+    final = []
+    for row in slots:
+        if row is None:
+            continue
+        children = [sources[mid] for mid in matched.get(str(row['memory_id']), [])]
+        if children:
+            children.sort(key=lambda child: child['final_score'], reverse=True)
+            row = {**row, 'attached_children': [
+                {key: child[key] for key in ('memory_id', 'title', 'source_date', 'experience_mode', 'content', 'item_kind')}
+                for child in children[:2]
+            ]}
+        final.append(row)
+    return final
+
+
 class RecallService:
     def __init__(self, store, settings=None):
         self.store = store
@@ -35,15 +75,19 @@ class RecallService:
         result = dict(candidates=[], ordered=[], final=[], retrieval_stats=stats,
                       ordering_stats={}, selection_stats={})
 
-        def checkpoint(rows):
+        def checkpoint(rows, *, ranked=None):
             if check_time is not None:
                 check_time()
             if on_progress is not None:
-                on_progress(rows[:5], result)
+                if ranked is not None:
+                    rows = _finalize_slots(rows, ranked, coarse, child_map)
+                on_progress(rows, result)
 
         coarse = ThreeRouteSearch(self.store,self.settings).search(
             query, embedder=embedder, cleaner=cleaner, diagnostics=stats, check_time=check_time)
-        checkpoint([row for row in coarse if row.get('archive_reason') is None])
+        # A deadline during parent lookup can still use independent cards.
+        independent = [row for row in coarse if row['archive_reason'] is None and row['parent_reflection_id'] is None]
+        checkpoint(independent[:5])
         policy = self.store.policy()
         if check_time is not None:
             check_time()
@@ -51,7 +95,8 @@ class RecallService:
         candidates = replace_parents(self.store,coarse,stats,check_time=check_time)
         candidates = add_rerank_evidence(candidates,coarse,stats,self.settings)
         result['candidates'] = candidates
-        checkpoint(candidates)
+        child_map = stats['gardener']['matched_children']
+        checkpoint(candidates, ranked=candidates)
         stats['rerank_context'] = dict(enabled=self.settings.full_list_enabled,tail_used=False,
             reason='not_evaluated' if self.settings.full_list_enabled else 'feature_disabled')
         if not candidates:
@@ -60,7 +105,7 @@ class RecallService:
             self.store.check_revision(policy['revision'])
             return result
         if not rerank:
-            final = candidates[:5]
+            final = final_input = candidates
             result['ordering_stats'] = result['selection_stats'] = {'skipped':True,'reason':'disabled'}
             stats['rerank_context']['reason'] = 'rerank_disabled'
         else:
@@ -80,7 +125,7 @@ class RecallService:
             else:
                 result['ordered'] = ordered
                 final_input = ordered if self.settings.full_list_enabled else ordered[:10]
-            checkpoint(final_input)
+            checkpoint(final_input, ranked=[*final_input, *candidates])
             final, selection_stats = select_candidates(llm_query,final_input,selector)
             result['selection_stats'] = selection_stats
             if self.settings.full_list_enabled:
@@ -94,8 +139,8 @@ class RecallService:
                     selection_stats['fallback'] = 'document_top5' if result['ordered'] else 'coarse_top5'
             if selection_stats.get('error'):
                 stats['errors']['llm_rerank'] = selection_stats['error']
+        final = _finalize_slots(final, [*final_input, *candidates], coarse, child_map)
         checkpoint(final)
-        child_map = stats['gardener']['matched_children']
         reference_ids = {r['memory_id'] for r in final}
         for row in final:
             reference_ids.update(child_map.get(str(row['memory_id']),[]))
@@ -111,9 +156,12 @@ class RecallService:
             citations = [references.get(i,{'memory_id':i,'source_status':source_status}) for i in (child_ids or [mid])]
             # A caller can inject final.content directly: neither tail nor
             # matched-child snippets are mixed into the approved full text.
-            result['final'].append({key:row.get(key) for key in (
+            card = {key:row.get(key) for key in (
                 'memory_id','title','summary','content','source_date','item_kind','source_kind','experience_mode',
-                'final_score','route_hits','reasons')} | {'citations':citations,'matched_child_ids':child_ids})
+                'final_score','route_hits','reasons')} | {'citations':citations,'matched_child_ids':child_ids}
+            if row.get('attached_children'):
+                card['attached_children'] = row['attached_children']
+            result['final'].append(card)
         if check_time is not None:
             check_time()
         self.store.check_revision(policy['revision'])

@@ -218,7 +218,31 @@ class RecallTests(DatabaseTestCase):
         self.assertEqual(result['final'][0]['content'],'S'*800)
         self.assertNotIn('_rerank_evidence',result['final'][0])
         self.assertEqual(set(result['final'][0]['matched_child_ids']),set(children))
+        attached = result['final'][0]['attached_children']
+        self.assertEqual([child['memory_id'] for child in attached], result['final'][0]['matched_child_ids'][:2])
+        self.assertTrue(all(child['content'].startswith('Synthetic plant content') for child in attached))
         self.assertEqual(result['retrieval_stats']['rerank_evidence']['summary_count'],1)
+
+    def test_excess_summary_is_replaced_in_place_at_each_ranked_checkpoint(self):
+        parents = [self.store.write_card(f'Summary {i}', self.vector, item_kind='topic_summary')
+                   for i in range(3)]
+        children = self.cards(9)
+        with connect(self.app) as c:
+            for index, parent in enumerate(parents):
+                c.execute('UPDATE memory_core.memory_items SET parent_reflection_id=%s WHERE id=ANY(%s)',
+                          (parent, children[2*index:2*index+2]))
+        rows = self.candidates()
+        coarse_ids = [row['memory_id'] for row in rows]
+        ranked = [parents[2], children[6], parents[0], parents[1], children[7], children[8]]
+        models, _ = self.models(rows, positions=[coarse_ids.index(mid) for mid in ranked])
+        checkpoints = []
+        result = self.run_recall(models, on_progress=lambda cards, _: checkpoints.append(cards))
+        expected = [parents[2], children[6], parents[0], children[8], children[7]]
+        for cards in [checkpoints[-2], checkpoints[-1], result['final']]:
+            self.assertEqual([card['memory_id'] for card in cards], expected)
+            self.assertEqual({child['memory_id'] for child in cards[0]['attached_children']}, set(children[4:6]))
+            self.assertNotIn('attached_children', cards[3])
+        self.assertTrue(all('attached_children' not in card for card in result['candidates']))
 
     def test_evidence_limits_and_disable_do_not_change_parent_identity_or_score(self):
         candidate={'memory_id':100,'content':'Official Summary','item_kind':'topic_summary','final_score':.7}

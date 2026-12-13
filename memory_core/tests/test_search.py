@@ -267,6 +267,9 @@ class SearchTests(DatabaseTestCase):
         self.assertEqual(rows[0]['reasons'],['0.8'])
         self.assertEqual(stats['gardener']['matched_children'][str(parent)],children)
         self.assertEqual(stats['gardener']['merged_group_count'],1)
+        stats={}
+        self.assertEqual(replace_parents(self.store,candidates[:1],stats),candidates[:1])
+        self.assertEqual(stats['gardener']['matched_children'],{})
 
     def test_missing_parent_states_failure_and_retired_cards(self):
         parent=self.card('Synthetic Summary',item_kind='topic_summary')

@@ -13,6 +13,8 @@ RECEIPT_RULE = """如果回复确实用上了其中某几条（不只是看到�
 没用上就写 <used>无</used>。数字只对应本轮下方编号。"""
 RECALL_END = "</retrieved_memories>"
 CARD_HEADER = "[{number}] 标题：{title}\n日期：{date}"
+ATTACHED_SOURCES = "附带来源（与此总结共用本条编号）："
+ATTACHED_SOURCE_HEADER = "来源 M-{memory_id}｜{title}｜日期：{date}"
 TOPIC_SUMMARY_SOURCE_HINT = (
     '（这是主题总结 M-{memory_id}；想看来源记忆，可调用 memory：'
     '{{"action":"get_sources","memory_id":"M-{memory_id}"}}）'
@@ -46,6 +48,13 @@ TOOL_STATUSES = {
 }
 
 
+def attached_source_header(child):
+    return ATTACHED_SOURCE_HEADER.format(
+        memory_id=child["memory_id"], title=child.get("title") or UNTITLED,
+        date=child.get("source_date") or UNDATED,
+    )
+
+
 def render_memories(cards, user_name, *, receipts=True):
     if not cards:
         return ""
@@ -64,6 +73,14 @@ def render_memories(cards, user_name, *, receipts=True):
             lines.append(EXPERIENCE[card["experience_mode"]])
         lines.append(card["content"])
         if card.get("item_kind") == "topic_summary":
+            children = card.get("attached_children", [])
+            if children:
+                lines.append(ATTACHED_SOURCES)
+                for child in children:
+                    lines.append(attached_source_header(child))
+                    if child.get("experience_mode") in EXPERIENCE:
+                        lines.append(EXPERIENCE[child["experience_mode"]])
+                    lines.append(child["content"])
             lines.append(TOPIC_SUMMARY_SOURCE_HINT.format(memory_id=card["memory_id"]))
     return "\n".join(lines + [RECALL_END])
 

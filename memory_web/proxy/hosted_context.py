@@ -114,7 +114,9 @@ class HostedContext:
                 cards = [
                     {key: row[key] for key in (
                         "memory_id", "title", "content", "source_date", "item_kind", "experience_mode"
-                    )} | {"number": number}
+                    )} | {"number": number} | (
+                        {"attached_children": row["attached_children"]} if row.get("attached_children") else {}
+                    )
                     for number, row in enumerate(rows, 1)
                 ]
                 snapshot = capture(cards, result)

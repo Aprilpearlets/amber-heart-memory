@@ -384,6 +384,32 @@ class HostedHistoryTests(DatabaseTestCase):
             self.assertEqual(receipts[1]["usage_receipt"]["reported_ids"], [mid])
             self.assertEqual(receipts[1]["usage_receipt"]["counted_ids"], [])
 
+    def test_summary_sources_are_frozen_without_claiming_a_receipt_number(self):
+        parent = self.store.write_card("合成总结全文", [1, 0, 0], item_kind="topic_summary")
+        child = self.store.write_card("合成来源全文", [1, 0, 0], title="合成来源")
+        unrelated = self.store.write_card("无关正文", [1, 0, 0])
+        with connect(self.app) as c:
+            c.execute("UPDATE memory_core.memory_items SET parent_reflection_id=%s WHERE id=%s", (parent, child))
+        cards = self.store.recall_cards({"final": [{
+            "memory_id": parent, "attached_children": [{"memory_id": child}, {"memory_id": unrelated}],
+        }]})
+        [summary] = cards
+        [source] = summary["attached_children"]
+        self.assertEqual(source["memory_id"], child)
+        self.assertNotIn("number", source)
+
+        request, record = self.start("问附带来源中的细节")
+        upstream = self.snapshot(request, record, cards)
+        insert = next(m["content"] for m in upstream["messages"] if "<retrieved_memories>" in m["content"])
+        self.assertIn(f"来源 M-{child}｜合成来源｜日期：未注明\n合成来源全文", insert)
+        self.assertNotIn("无关正文", insert)
+        self.store.finish(record, content="根据来源里的细节回答", finish_reason="stop", reported=[1, 2], now=self.now)
+        with connect(self.app) as c:
+            frozen = c.execute("SELECT recall_snapshot FROM memory_core.conversation_turns").fetchone()["recall_snapshot"]
+            counts = c.execute("SELECT id,used_count FROM memory_core.memory_items ORDER BY id").fetchall()
+        self.assertEqual(frozen["cards"], cards)
+        self.assertEqual({row["id"]: row["used_count"] for row in counts}, {parent: 1, child: 0, unrelated: 0})
+
     def test_persona_and_frontend_system_fallback_no_old_history_frozen(self):
         request = body(
             "当前",

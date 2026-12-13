@@ -109,6 +109,12 @@ def _claude_cards(cards, user_name):
     visible = []
     for card in cards:
         rendered = render_memories([*visible, card], user_name, receipts=False)
+        # A source belongs to its summary's slot and must fit in full.
+        children = card.get("attached_children", [])
+        while children and _clip(rendered) != rendered:
+            children = children[:-1]
+            card = dict(card, attached_children=children)
+            rendered = render_memories([*visible, card], user_name, receipts=False)
         if _clip(rendered) == rendered:
             visible.append(card)
             continue

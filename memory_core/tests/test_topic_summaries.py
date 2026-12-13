@@ -161,13 +161,14 @@ class TopicSummaryTests(DatabaseTestCase):
             self.assertEqual(c.execute('SELECT entity_id FROM memory_core.memory_entities WHERE memory_id=%s',(parent,)).fetchone()['entity_id'],eid)
         candidates=[dict(memory_id=r['id'],final_score=1) for r in cards]
         result=replace_parents(SearchStore(self.app,'one'),candidates,{})
-        self.assertEqual({r['memory_id'] for r in result},{parent,cards[1]['id']})
+        self.assertEqual({r['memory_id'] for r in result},{r['id'] for r in cards})
         with connect(self.app) as c:
             c.execute("UPDATE memory_core.memory_items SET archive_reason='decay',archived_at=%s WHERE id=%s",(NOW.isoformat(),parent))
         result=replace_parents(SearchStore(self.app,'one'),candidates,{})
         self.assertEqual([r['memory_id'] for r in result],[cards[1]['id']])
         ArchiveStore(self.app,'one').restore(parent,expected_archived_at=NOW.isoformat(),now=NOW+timedelta(days=1))
-        self.assertEqual({r['memory_id'] for r in replace_parents(SearchStore(self.app,'one'),candidates,{})},{parent,cards[1]['id']})
+        self.assertEqual({r['memory_id'] for r in replace_parents(SearchStore(self.app,'one'),candidates,{})},
+                         {r['id'] for r in cards})
 
     def test_generation_background_uses_only_effective_summaries_in_same_space_and_topic(self):
         batch,_=self.ready();saved=self.approve(batch);parent=saved['summary_card_id']
