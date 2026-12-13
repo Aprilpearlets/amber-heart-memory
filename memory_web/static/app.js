@@ -815,9 +815,8 @@ async function overviewPage(main, epoch, read, fresh) {
   // A recall step that keeps failing for a reason the user can fix (B, 2026-11-29).
   if (data.recall_problems?.length) $(".callout.calm", main)?.remove();
   for (const problem of data.recall_problems || []) {
-    const installed = ["embedding", "document_rerank"].includes(problem.step);
-    const text = `${RECALL_STEPS[problem.step] || "检索"}的模型最近一直失败：${recallReason(problem.code)}${installed ? "。这一步是安装时设定的，要改 .env 后重新运行 ./install.sh" : ""}`;
-    $(".today-status", main).insertAdjacentHTML("beforebegin", `<p class="today-alert recall-alert">${esc(text)} <a href="${pageURL("set-models")}" data-go="set-models">去模型配置</a></p>`);
+    const text = `${RECALL_STEPS[problem.step] || "检索"}的模型最近一直失败：${recallReason(problem.code, problem.step)}`;
+    $(".today-status", main).insertAdjacentHTML("beforebegin", `<p class="today-alert recall-alert">${esc(text)}${recallAdvice(problem.step)}</p>`);
   }
   const approval = data.auto_approval;
   if (data.pending && approval) {
@@ -1673,8 +1672,11 @@ async function summariesPage(main, epoch, read) {
   }
 }
 const RECALL_STEPS = {cleaning: "整理关键词", keyword: "关键词搜索", embedding: "理解这句话", vector: "按意思搜索", graph_seeds: "按人和事搜索", graph: "按人和事搜索", keyword_entity_filter: "按人和事搜索", hydrate: "读取记忆", document_rerank: "第一道排序", llm_rerank: "挑选记忆", source_references: "读取来源"};
-function recallReason(code) {
+function recallReason(code, step) {
   const text = String(code || "");
+  if (step === "document_rerank" && [
+    "document_rerank_http_400", "invalid_document_rerank_response", "document_rerank_format_mismatch",
+  ].includes(text)) return "请确认填的是排序模型（rerank），不是聊天模型，并检查 FORMAT 是否对应";
   if (text.endsWith("_model_unconfigured")) return "没有配置模型";
   if (/_http_40[13]$/.test(text)) return "密钥不对或没有权限";
   if (/_http_402$/.test(text)) return "余额不足";
@@ -1685,8 +1687,17 @@ function recallReason(code) {
   if (text.endsWith("_content_filter")) return "被平台的内容审核拦下";
   return "出错";
 }
+function recallAdvice(step) {
+  if (["embedding", "document_rerank"].includes(step)) {
+    return "。这一步是安装时设定的，要改 .env 后重新运行 ./install.sh";
+  }
+  return ` <a href="${pageURL("set-models")}" data-go="set-models">去模型配置</a>`;
+}
 function recallProblems(errors) {
-  return Object.entries(errors || {}).map(([step, code]) => `${RECALL_STEPS[step] || "检索"}失败：${recallReason(code)}`).join("；");
+  return Object.entries(errors || {}).map(([step, code]) => {
+    const text = `${RECALL_STEPS[step] || "检索"}失败：${recallReason(code, step)}`;
+    return `<span>${esc(text)}${recallAdvice(step)}</span>`;
+  }).join("；");
 }
 async function conversationsPage(main, epoch, read, keepView) {
   const status = {failed: "上游失败 · 未获回应", incomplete: "未完成", generating: "正在回复", waiting_tools: "等待工具"};
@@ -1775,7 +1786,7 @@ async function conversationsPage(main, epoch, read, keepView) {
         const snapshot = result.recall_snapshot || {};
         const receipt = result.requests.find((r) => String(r.id) === detail.dataset.request)?.usage_receipt || {};
         const problems = recallProblems(snapshot.errors);
-        target.innerHTML = `<p class="meta">${esc(snapshot.status === "timeout" && snapshot.cards?.length ? "召回超时，已用来得及找到的记忆" : recallStatus[snapshot.status] || "未记录召回")}</p>${problems ? `<p class="meta recall-problems">${esc(problems)} <a href="${pageURL("set-models")}" data-go="set-models">去模型配置</a></p>` : ""}${(snapshot.cards || []).map((card) => `<div class="recalled-card"><h3>${esc(card.title || "未命名卡片")}<span class="receipt-label">${receiptLabel(receipt, card.memory_id)}</span></h3><p>${esc(card.content)}</p></div>`).join("") || '<p class="muted">本轮没有注入卡片。</p>'}`;
+        target.innerHTML = `<p class="meta">${esc(snapshot.status === "timeout" && snapshot.cards?.length ? "召回超时，已用来得及找到的记忆" : recallStatus[snapshot.status] || "未记录召回")}</p>${problems ? `<p class="meta recall-problems">${problems}</p>` : ""}${(snapshot.cards || []).map((card) => `<div class="recalled-card"><h3>${esc(card.title || "未命名卡片")}<span class="receipt-label">${receiptLabel(receipt, card.memory_id)}</span></h3><p>${esc(card.content)}</p></div>`).join("") || '<p class="muted">本轮没有注入卡片。</p>'}`;
         wireGo(target);
         detail.dataset.loaded = "1";
       } catch (error) {

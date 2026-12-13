@@ -450,6 +450,61 @@ def conversation_delete(page):
     expect(list_area).to_contain_text("接着聊接下来的计划。")
 
 
+def recall_failure_guidance(page):
+    environment_hint = "这一步是安装时设定的，要改 .env 后重新运行 ./install.sh"
+    rerank_reason = "请确认填的是排序模型（rerank），不是聊天模型，并检查 FORMAT 是否对应"
+    scenarios = [
+        ("窗边的绿植该浇水了吗？", {"document_rerank": "document_rerank_http_400"}),
+        ("帮我写一句给自己的鼓励。", {
+            "document_rerank": "invalid_document_rerank_response", "embedding": "embedding_http_401",
+        }),
+        ("接着聊接下来的计划。", {
+            "document_rerank": "document_rerank_format_mismatch", "cleaning": "keyword_http_400",
+        }),
+    ]
+    page.goto(ORIGIN + "/conversations")
+    for question, errors in scenarios:
+        detail = page.locator(".conversation-turn").filter(has_text=question).locator(".conversation-recall")
+        turn = detail.get_attribute("data-turn")
+        path = f"**/conversations/{turn}/recall"
+        payload = dict(requests=[], recall_snapshot=dict(status="degraded", errors=errors, cards=[
+            dict(memory_id=1, title="合成卡片", content="仍可用的记忆"),
+        ]))
+        page.route(path, lambda route: route.fulfill(json=payload))
+        try:
+            detail.locator("summary").click()
+            problems = detail.locator(".recall-problems")
+            rerank = problems.locator(":scope > span").filter(has_text="第一道排序失败")
+            expect(rerank).to_have_text(f"第一道排序失败：{rerank_reason}。{environment_hint}")
+            expect(rerank.get_by_role("link", name="去模型配置")).to_have_count(0)
+            if "embedding" in errors:
+                expect(problems).to_contain_text(f"理解这句话失败：密钥不对或没有权限。{environment_hint}")
+            if "cleaning" in errors:
+                cleaning = problems.locator(":scope > span").filter(has_text="整理关键词失败")
+                expect(cleaning).to_contain_text("整理关键词失败：出错")
+                expect(cleaning.get_by_role("link", name="去模型配置")).to_have_attribute("href", "/settings?section=models")
+            else:
+                expect(problems.get_by_role("link", name="去模型配置")).to_have_count(0)
+        finally:
+            page.unroute(path)
+
+    def installed_failure(route):
+        response = route.fetch()
+        payload = response.json()
+        payload["recall_problems"] = [{"step": "document_rerank", "code": "document_rerank_http_401"}]
+        route.fulfill(response=response, json=payload)
+
+    path = "**/api/spaces/sample/overview"
+    page.route(path, installed_failure)
+    try:
+        page.goto(ORIGIN + "/overview")
+        alert = page.locator(".recall-alert")
+        expect(alert).to_contain_text(f"密钥不对或没有权限。{environment_hint}")
+        expect(alert.get_by_role("link", name="去模型配置")).to_have_count(0)
+    finally:
+        page.unroute(path)
+
+
 def hosted_pages(page, capture):
     expect(page.locator('.conversation-entry')).to_have_count(0)
     expect(page.locator('.today .recall-overview')).to_have_count(0)
@@ -504,6 +559,7 @@ def hosted_pages(page, capture):
     assert page.locator('.conversation-list textarea, .conversation-list input').count() == 0
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     capture('conversations-iphone-webkit.png')
+    recall_failure_guidance(page)
     open_overview_page(page, "及时摘要", "summaries")
     library = page.locator("#summary-library")
     # One fold per day with the newest open; each summary shows its time range and text directly.
