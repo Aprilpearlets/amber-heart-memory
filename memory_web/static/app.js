@@ -2288,7 +2288,7 @@ function settingContent(page, config) {
         const choices = options.map((option) => `<option value="${esc(option ?? "forever")}" ${days === option ? "selected" : ""}>${esc(retentionLabel(option))}</option>`).join("");
         return `<label class="retention-row"><span>${label}</span><span class="setting-end"><span class="setting-current">${esc(retentionLabel(days))}</span><span class="setting-chevron model-role-caret" aria-hidden="true">›</span></span><select class="retention-select" name="${key}" aria-label="${label}保留时间">${custom}${choices}</select></label>`;
       }).join("");
-      return `<p class="muted" id="retention-help">到期自动清理；记忆卡一直保留，不想要的可以在记忆页删除。</p>
+      return `<p class="muted" id="retention-help">到期自动清理；记忆卡一直保留，不想要的可以在记忆页删除。选“永久”会一直存在你的服务器硬盘上：都是纯文字，每天聊几十轮一年也就几十到一百 MB，一般服务器都放得下；硬盘紧张可以改短。</p>
       <form id="retention-form" aria-describedby="retention-help"><div class="retention-options">${rows}</div>${saveStatusHTML()}</form>`;
     }
     case "set-review":
