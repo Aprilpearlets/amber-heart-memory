@@ -612,7 +612,7 @@ function shell() {
     ? `<a class="back-arrow" href="${pageURL(parent)}" data-go="${parent}" aria-label="返回${title(parent)}">‹</a>`
     : "";
   const action = page === "conversations"
-    ? '<div class="conversation-actions"><button type="button" class="quiet conversation-supplement-toggle" hidden>补记</button><button type="button" class="quiet conversation-delete-toggle" hidden>删除</button></div>' : "";
+    ? '<div class="conversation-actions"><button type="button" class="pill-button pill-accent conversation-supplement-toggle" hidden>补记</button><button type="button" class="pill-button conversation-delete-toggle" hidden>删除</button></div>' : "";
   root.innerHTML = `<div class="shell" data-current-page="${page}"><header class="topbar"><a class="brand" href="${appPath("/overview")}">${brandHTML()}</a><nav aria-label="功能页"></nav></header><header class="pagehead"><p class="eyebrow">${esc(eyebrow)}</p><div class="heading-row">${back}<h1 id="page-title">${esc(heading)}</h1>${action}</div></header><main id="main" aria-labelledby="page-title"></main><footer>Amber Heart · 琥珀之心${state.fixed ? " · 当前使用固定假响应，仅供合成材料验收" : ""}</footer></div>`;
   renderNavigation();
   wireGo($(".pagehead"));
@@ -1707,6 +1707,8 @@ async function finishInitialize() {
 function usedByAssistant(receipt, memoryId) {
   return ["reported", "judged"].includes(receipt.status) && (receipt.reported_ids || []).includes(memoryId);
 }
+// Blank lines between paragraphs become a half-line gap instead of a full empty line.
+const paragraphsHTML = (text) => esc(text).split(/\n[ \t]*\n+/).map((part) => `<span class="para">${part}</span>`).join("");
 const bodyText = (parts) => (parts || []).map((part) => part.type === "text" ? part.text : "[曾发送图片，图片内容未保留]").join("");
 const shortTime = (value) => value ? value.slice(5, 16).replace("T", " ") : "";
 // The space list carries the assistant's configured name.
@@ -1874,7 +1876,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
       const meta = m === assistant
         ? `<div class="conversation-reply-meta">${usage}<span class="conversation-summary" aria-live="polite"${progress ? "" : " hidden"}>${summaryHTML(progress)}</span></div>`
         : "";
-      const html = ai && !body.trim() ? "" : `<section class="conversation-message ${ai ? "assistant" : "user"}"><div class="conversation-heading"><span>${ai ? esc(assistantName()) : "你"}</span>${m === incompleteMessage ? '<span class="conversation-state">未完成</span>' : ""}<time datetime="${esc(m.occurred_at)}">${esc(m.occurred_at?.slice(11, 16))}</time></div><p class="conversation-body">${esc(body)}</p>${recall}${meta}</section>`;
+      const html = ai && !body.trim() ? "" : `<section class="conversation-message ${ai ? "assistant" : "user"}"><div class="conversation-heading"><span>${ai ? esc(assistantName()) : "你"}</span>${m === incompleteMessage ? '<span class="conversation-state">未完成</span>' : ""}<time datetime="${esc(m.occurred_at)}">${esc(m.occurred_at?.slice(11, 16))}</time></div><p class="conversation-body">${paragraphsHTML(body)}</p>${recall}${meta}</section>`;
       return {index: m.event_index ?? index, html};
     });
     for (const tool of turn.tool_calls || []) {
@@ -1936,7 +1938,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   const timeline = data.items.length ? daysHTML(data.items)
     : '<p class="empty">还没有对话。连接聊天应用后，经过代理的对话会留在这里。</p>';
   // Like a chat window: open at the newest turn, load older turns when the reader scrolls up.
-  main.innerHTML = `<p class="conversation-more meta" role="status"></p><div class="conversation-list">${timeline}</div><div class="conversation-delete-bar" role="group" aria-label="所选聊天轮次" hidden><span class="conversation-supplement-status meta" role="status" hidden></span><button type="button" class="danger conversation-delete-confirm" disabled>删除 0 轮</button><a class="conversation-supplement-review" href="${pageURL("review")}" hidden>去待审核</a><button type="button" class="quiet conversation-delete-cancel">取消</button></div>`;
+  main.innerHTML = `<p class="conversation-more meta" role="status"></p><div class="conversation-list">${timeline}</div><div class="conversation-delete-bar" role="group" aria-label="所选聊天轮次" hidden><span class="conversation-supplement-status meta" role="status" hidden></span><button type="button" class="conversation-delete-confirm is-delete" disabled>删除 0 轮</button><a class="conversation-supplement-review" href="${pageURL("review")}" hidden>去待审核</a><button type="button" class="quiet conversation-delete-cancel">取消</button></div>`;
   const list = $(".conversation-list", main), more = $(".conversation-more", main);
   function updateSummaryBoundaries() {
     $$(".conversation-summary-boundary", list).forEach(marker => marker.remove());
@@ -2115,7 +2117,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     toggle.hidden = true;
     supplementToggle.hidden = true;
     main.classList.add("conversation-selecting");
-    remove.classList.toggle("danger", mode === "delete");
+    remove.classList.toggle("is-delete", mode === "delete");
     bar.hidden = false;
     updateCount();
     updateChecks();

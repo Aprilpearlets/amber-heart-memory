@@ -351,6 +351,7 @@ dialog :is(.dialog-actions, .model-actions) button { min-height: 34px; padding: 
 .persona-import { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 8px; }
 .conversation-list { max-width: 760px; margin-inline: auto; }
 .conversation-more { min-height: 24px; line-height: 24px; margin: 0 auto 8px; text-align: center; }
+.conversation-more:empty { min-height: 0; margin-bottom: 0; }
 .conversation-more .quiet { margin-left: 6px; }
 .conversation-day { padding-top: 12px; }
 .conversation-day > h2 { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }
@@ -365,9 +366,12 @@ dialog :is(.dialog-actions, .model-actions) button { min-height: 34px; padding: 
 .conversation-summary-failed { color: var(--danger, #a33443); font-weight: 700; }
 button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .conversation-turn { display: grid; gap: 10px; padding: 14px 0; }
-[data-current-page="conversations"] .pagehead { position: sticky; top: var(--safe-top); z-index: 4; background: var(--paper); }
-.conversation-actions { display: flex; margin-inline-start: auto; }
-.conversation-actions button { min-height: 40px; }
+[data-current-page="conversations"] .pagehead { position: sticky; top: var(--safe-top); z-index: 4; padding-bottom: 6px; background: var(--paper); }
+[data-current-page="conversations"] .conversation-list > .conversation-turn:first-child { padding-top: 6px; }
+.conversation-actions { display: flex; gap: 8px; margin-inline-start: auto; }
+.pill-button { min-height: 0; padding: 3px 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.pill-button.pill-accent { border-color: #c1767d; color: #984f58; }
+.pill-button:not(:disabled):hover { background: transparent; }
 #main.conversation-selecting { padding-bottom: 80px; }
 .conversation-selecting .conversation-turn { position: relative; padding-inline-start: 44px; }
 .conversation-select { display: none; }
@@ -388,7 +392,9 @@ button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding:
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 12px; padding: 8px 16px;
   border-top: 1px solid var(--line); background: var(--paper);
 }
-.conversation-delete-bar button { min-height: 44px; }
+.conversation-delete-bar button { min-height: 40px; }
+.conversation-delete-confirm { padding: 6px 18px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: #984f58; }
+.conversation-delete-confirm.is-delete { color: var(--error); }
 .conversation-supplement-status { padding-block: 8px; overflow-wrap: anywhere; }
 .conversation-supplement-review:not([hidden]) { display: inline-flex; align-items: center; min-height: 44px; font-size: 13px; }
 #delete-conversations-dialog .actions { justify-content: flex-end; margin-top: 16px; }
@@ -400,6 +406,8 @@ button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding:
 .conversation-body { padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px 12px 12px 4px; background: var(--card); }
 .conversation-message.user .conversation-body { border-color: transparent; border-radius: 12px 12px 4px 12px; background: var(--rose); }
 .conversation-body, .recalled-card > p, .recalled-source > p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.conversation-body > .para { display: block; }
+.conversation-body > .para + .para { margin-top: .5em; }
 .conversation-tool { padding: 2px 0 2px 10px; border-left: 2px solid var(--line); color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .conversation-state { color: var(--error); font-size: 11px; }
 .conversation-recall { margin-top: 6px; font-size: 11px; }
