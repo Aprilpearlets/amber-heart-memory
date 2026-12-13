@@ -1,7 +1,9 @@
+const UINT16_MAX = 0xffff;
 const UINT32_MAX = 0xffffffff;
 const LOCAL_HEADER = 0x04034b50;
 const CENTRAL_HEADER = 0x02014b50;
 const ZIP_END = 0x06054b50;
+const ZIP64_END = 0x06064b50;
 const ZIP64_LOCATOR = 0x07064b50;
 const ENCRYPTED = 0x2041;
 
@@ -18,6 +20,12 @@ const wanted = {
 const u16 = (view, offset) => view.getUint16(offset, true);
 const u32 = (view, offset) => view.getUint32(offset, true);
 
+function u64(view, offset) {
+  const value = Number(view.getBigUint64(offset, true));
+  if (!Number.isSafeInteger(value)) throw new Error("ZIP64 value exceeds safe range");
+  return value;
+}
+
 async function read(file, start, length) {
   if (start < 0 || start + length > file.size) throw new Error("ZIP range");
   return new DataView(await file.slice(start, start + length).arrayBuffer());
@@ -32,19 +40,42 @@ function checkExtra(view, offset, length) {
   if (offset !== end) throw new Error("ZIP extra length");
 }
 
+async function zip64Directory(file, tail, locator, locatorPosition) {
+  const end = u64(tail, locator + 8);
+  if (u32(tail, locator + 4) || u32(tail, locator + 16) !== 1 || end > locatorPosition - 56) {
+    throw new Error("Unsupported ZIP64 locator");
+  }
+  // Only read the fixed fields. The remaining record, if any, ends at the locator.
+  const record = await read(file, end, 56);
+  if (u32(record, 0) !== ZIP64_END || u64(record, 4) !== locatorPosition - end - 12 ||
+      u32(record, 16) || u32(record, 20)) throw new Error("Unsupported ZIP64 end record");
+  const count = u64(record, 32);
+  if (count !== u64(record, 24)) throw new Error("ZIP64 entry count mismatch");
+  return {count, size: u64(record, 40), start: u64(record, 48), end};
+}
+
 async function directory(file) {
   // End record, maximum comment, and room to detect a ZIP64 locator.
   const length = Math.min(file.size, 22 + 65535 + 20);
   const tail = await read(file, file.size - length, length);
   for (let end = length - 22; end >= 0; end--) {
     if (u32(tail, end) !== ZIP_END || end + 22 + u16(tail, end + 20) !== length) continue;
-    const count = u16(tail, end + 10);
-    const size = u32(tail, end + 12);
-    const start = u32(tail, end + 16);
+    if (u16(tail, end + 4) || u16(tail, end + 6)) break;
+    const diskCount = u16(tail, end + 8);
+    const classic = {count: u16(tail, end + 10), size: u32(tail, end + 12),
+      start: u32(tail, end + 16), end: file.size - length + end};
+    const locator = end - 20;
+    let bounds = classic;
+    if (locator >= 0 && u32(tail, locator) === ZIP64_LOCATOR) {
+      bounds = await zip64Directory(file, tail, locator, classic.end - 20);
+      if ((diskCount !== UINT16_MAX && diskCount !== bounds.count) ||
+          (classic.count !== UINT16_MAX && classic.count !== bounds.count) ||
+          (classic.size !== UINT32_MAX && classic.size !== bounds.size) ||
+          (classic.start !== UINT32_MAX && classic.start !== bounds.start)) break;
+    } else if (classic.count !== diskCount || classic.count === UINT16_MAX || classic.start === UINT32_MAX) break;
+    const {count, size, start} = bounds;
     // Limit the metadata read as well as the entry payload reads.
-    if (u16(tail, end + 4) || u16(tail, end + 6) || count !== u16(tail, end + 8) ||
-        count === 65535 || start === UINT32_MAX || (end >= 20 && u32(tail, end - 20) === ZIP64_LOCATOR) ||
-        start + size !== file.size - length + end || size > 8 * 1024 * 1024) break;
+    if (size > 8 * 1024 * 1024 || start !== bounds.end - size || count > size / 46) break;
     const view = await read(file, start, size);
     const decoder = new TextDecoder();
     const entries = [];
@@ -59,7 +90,7 @@ async function directory(file) {
       const next = offset + 46 + nameLength + extraLength + u16(view, offset + 32);
       const local = u32(view, offset + 42);
       if (next > size || flags & ENCRYPTED || u16(view, offset + 34) ||
-          compressed === UINT32_MAX || uncompressed === UINT32_MAX || local >= start) {
+          compressed === UINT32_MAX || uncompressed === UINT32_MAX || local === UINT32_MAX || local >= start) {
         throw new Error("Unsupported ZIP record");
       }
       checkExtra(view, offset + 46 + nameLength, extraLength);
@@ -142,6 +173,7 @@ async function geminiActivity(data, method) {
 }
 
 function pack(entries) {
+  if (entries.length >= UINT16_MAX) throw new Error("ZIP output has too many entries");
   const local = [], central = [];
   let offset = 0, size = 0;
   for (const {header, data, flags} of entries) {
@@ -162,6 +194,7 @@ function pack(entries) {
     offset += prefix.byteLength + data.size;
     size += record.byteLength;
   }
+  if (offset >= UINT32_MAX || size >= UINT32_MAX) throw new Error("ZIP output requires ZIP64");
   const end = new DataView(new ArrayBuffer(22));
   end.setUint32(0, ZIP_END, true);
   end.setUint16(8, entries.length, true);

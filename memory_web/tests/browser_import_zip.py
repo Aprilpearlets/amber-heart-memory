@@ -3,10 +3,11 @@
 from io import BytesIO
 from pathlib import Path
 from random import Random
+from struct import pack, pack_into, unpack_from
 from tempfile import TemporaryDirectory
 import unittest
 from urllib.parse import parse_qs, urlsplit
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -38,6 +39,33 @@ def archive_bytes(entries):
     return buffer.getvalue()
 
 
+def kelivo_zip64_bytes(entries, *, extra=b""):
+    buffer = NonSeekable()
+    with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
+        for name, content in entries:
+            member = ZipInfo(name)
+            member.create_version = member.extract_version = 45
+            member.compress_type = ZIP_DEFLATED
+            member.extra = extra
+            archive.writestr(member, content)
+        members = archive.infolist()
+    data = bytearray(buffer.getvalue())
+    end = len(data) - 22
+    size, start = unpack_from("<II", data, end + 12)
+    central = start
+    for member in members:
+        # Streaming writes already use data descriptors. Kelivo also sets UTF-8 for ASCII names.
+        pack_into("<H", data, member.header_offset + 6, 0x808)
+        pack_into("<H", data, central + 8, 0x808)
+        central += 46 + len(member.filename.encode("utf-8")) + len(member.extra)
+    count = len(members)
+    record = pack("<IQHHIIQQQQ", 0x06064B50, 44, 45, 45, 0, 0, count, count, size, start)
+    locator = pack("<IIQI", 0x07064B50, 0, end, 1)
+    legacy = pack("<IHHHHIIH", 0x06054B50, 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0)
+    return bytes(data[:end]) + record + locator + legacy
+
+
+KELIVO = [("database/kelivo.db", b"synthetic-db"), ("settings.json", b"{}")]
 GEMINI = (
     ("Takeout/我的活動/聊天記錄/MyActivity.json",
      b'[{"title":"synthetic","header":"Gemini Apps","body":"' + Random(7).randbytes(8192).hex().encode() + b'"}]'),
@@ -120,7 +148,7 @@ class BrowserImportZipTests(unittest.TestCase):
             "claude": [("folder/conversations.json", b"[]")],
             "gemini": [GEMINI[0]],
             "deepseek": [("manifest.json", b"{}"), ("chat_session_index.json", b"[]"), ("chat_sessions/a.json", b"{}")],
-            "kelivo": [("database/kelivo.db", b"synthetic-db"), ("settings.json", b"{}")],
+            "kelivo": KELIVO,
         }
         extras = [
             ("photos/photo.png", b"synthetic-image"), ("chat_sessions/a_files/photo.png", b"synthetic-image"),
@@ -137,6 +165,37 @@ class BrowserImportZipTests(unittest.TestCase):
                     self.assertEqual({entry: archive.read(entry) for entry in archive.namelist()}, dict(expected))
         raw = b'[{"synthetic":true}]'
         self.assertEqual(self.upload("chatgpt", raw, name="conversations.json"), raw)
+
+    def test_kelivo_zip64_end_with_32_bit_entries_is_filtered(self):
+        self.page.goto(ORIGIN)
+        payload = kelivo_zip64_bytes([KELIVO[1], KELIVO[0], ("manifest.json", b"{}")])
+        sent = self.upload("kelivo", payload)
+        with ZipFile(BytesIO(sent)) as archive:
+            self.assertCountEqual(archive.namelist(), dict(KELIVO))
+            self.assertEqual({name: archive.read(name) for name in archive.namelist()}, dict(KELIVO))
+            self.assertTrue(all(not member.flag_bits & 8 for member in archive.infolist()))
+
+    def test_invalid_zip64_metadata_falls_back_to_original(self):
+        self.page.goto(ORIGIN)
+        source = kelivo_zip64_bytes(KELIVO)
+        locator = len(source) - 22 - 20
+        record = locator - 56
+        central = unpack_from("<Q", source, record + 48)[0]
+        for offset, fmt, value in (
+            (locator + 8, "<Q", record - 1),
+            (locator + 8, "<Q", 1 << 53),
+            (locator + 16, "<I", 2),
+            (record + 24, "<Q", 1),
+            (record + 40, "<Q", 8 * 1024**2 + 1),
+            (record + 48, "<Q", central + 1),
+            (central + 20, "<I", 0xFFFFFFFF),
+        ):
+            with self.subTest(offset=offset, value=value):
+                payload = bytearray(source)
+                pack_into(fmt, payload, offset, value)
+                self.assertEqual(self.upload("kelivo", bytes(payload)), payload)
+        extra = kelivo_zip64_bytes(KELIVO, extra=pack("<HHQ", 1, 8, len(KELIVO[0][1])))
+        self.assertEqual(self.upload("kelivo", extra), extra)
 
     def test_operit_uploads_single_json_or_two_files_and_filters_existing_zip(self):
         self.page.goto(ORIGIN)
