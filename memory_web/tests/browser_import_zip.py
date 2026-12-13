@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 from playwright.sync_api import expect, sync_playwright
+from memory_core.imports.import_formats import MEMORY_EXPORT_MARKERS
 
 
 ORIGIN = "http://import.test"
@@ -105,7 +106,8 @@ class BrowserImportZipTests(unittest.TestCase):
             return route.fulfill(path=STATIC / Path(url.path).name, content_type="text/javascript")
         if url.path == "/imports":
             return route.fulfill(json=dict(jobs=self.jobs, configured=True, lifecycle_supported=True,
-                max_upload_bytes=90 * 1024 ** 2, max_json_bytes=1024 ** 3))
+                max_upload_bytes=90 * 1024 ** 2, max_json_bytes=1024 ** 3,
+                memory_export_markers=MEMORY_EXPORT_MARKERS))
         if url.path == "/imports/upload":
             query = parse_qs(url.query)
             self.uploads.append((query["source"][0], route.request.post_data_buffer))
@@ -219,6 +221,34 @@ class BrowserImportZipTests(unittest.TestCase):
         ]))
         with ZipFile(BytesIO(uploaded)) as archive:
             self.assertEqual({name: archive.read(name) for name in archive.namelist()}, dict(entries))
+
+    def test_memory_export_upload_sends_only_the_marked_card_range(self):
+        self.page.goto(ORIGIN)
+        start, end = MEMORY_EXPORT_MARKERS
+        card = "## 2025-03\r\n\r\n> 合成记忆。\r\n"
+        # Include a long line and CRLF so offsets are measured in bytes across chunks.
+        document = f"# 人设\r\n{'合' * 50000}\r\n{start}\r\n{card}{end}\r\n# 日记\r\n不上传。"
+        self.assertEqual(self.upload("memory", document.encode(), name="export.md"), card.encode())
+        ordinary = "## 未注明\n普通记忆文件。\n".encode()
+        self.assertEqual(self.upload("memory", ordinary, name="ordinary.txt"), ordinary)
+
+    def test_memory_export_requires_one_complete_marker_pair(self):
+        self.page.goto(ORIGIN)
+        self.page.locator("#import-source").select_option("memory")
+        start, end = MEMORY_EXPORT_MARKERS
+        for payload, error in (
+            (f"{start}\n## 未注明\n合成记忆", "起止标记不成对"),
+            (end, "起止标记不成对"),
+            (f"{end}\n{start}", "起止标记不成对"),
+            (f"{start}\n{end}\n{start}\n{end}", "起止标记不成对"),
+            (f"{start}\n{end}", "没有可导入的记忆卡"),
+        ):
+            with self.subTest(payload=payload):
+                self.page.locator("#import-file").set_input_files(
+                    dict(name="export.md", mimeType="text/markdown", buffer=payload.encode()))
+                self.page.get_by_role("button", name="上传并预览", exact=True).click()
+                expect(self.page.locator("#import-error")).to_contain_text(error)
+                self.assertEqual(self.uploads, [])
 
     def test_fallback_sends_original_zip(self):
         self.page.goto(ORIGIN)

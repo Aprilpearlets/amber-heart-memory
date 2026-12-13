@@ -1,4 +1,5 @@
 import {packOperitFiles, prepareImportUpload} from "./import-zip.js?v=4";
+import {prepareMemoryImport} from "./import-memory-markdown.js?v=1";
 
 const names = {chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini", deepseek: "DeepSeek", kelivo: "Kelivo", operit: "Operit", memory: "自己整理的记忆"};
 const usesGroups = source => source === "kelivo" || source === "operit";
@@ -56,7 +57,7 @@ export async function importsPage(main, {api, read, keepView, url, esc, state, e
       deepseek: "上传完整的 DeepSeek 官方导出 ZIP。只导入当前选择分支的聊天文字。",
       kelivo: "在 Kelivo 选择「聊天记录」和「助手」。想导入记忆时再选「记忆」。上传未加密的 ZIP。接入 Amber Heart 之后的聊天已经记录过了，导入时把结束日期选在接入之前。",
       operit: "在 Operit 的「设置 → 数据备份与恢复」里，分别导出「聊天记录」的 JSON 或「记忆库」。可以选一个 JSON、同时选两个 JSON，或上传装有导出文件的 ZIP。接入 Amber Heart 之后的聊天已经记录过了，导入时把结束日期选在接入之前。",
-      memory: "每条以 ## 日期 开头，下面写正文，可以写多行。只记得月份或年份就写 ## 2025-03 或 ## 2025，不记得日期写 ## 未注明；支持 .md 和 .txt 文件。用名字来写，不要用“我”“他”，设置里填的名字或又名都可以。写得越具体，整理出来的卡片越有用。也可以把下面的示例发给你的 AI，让它照这个格式帮你整理。",
+      memory: "琥珀之心导出的 Markdown 可以直接选整份文件，只上传记忆卡部分。每条以 ## 日期 开头，下面写正文，可以写多行。只记得月份或年份就写 ## 2025-03 或 ## 2025，不记得日期写 ## 未注明；支持 .md 和 .txt 文件。用名字来写，不要用“我”“他”，设置里填的名字或又名都可以。写得越具体，整理出来的卡片越有用。也可以把下面的示例发给你的 AI，让它照这个格式帮你整理。",
     })[source];
     $("#import-sample").hidden = source !== "memory";
   };
@@ -325,7 +326,10 @@ export async function importsPage(main, {api, read, keepView, url, esc, state, e
         if (size > config.max_upload_bytes) throw new Error(`实际上传的内容超过 ${max} MiB 上限。`);
       };
       if (files.length > 1) checkSize(files[0].size + files[1].size);
-      const upload = files.length > 1 ? await packOperitFiles(files) : await prepareImportUpload(source, file);
+      let upload;
+      if (files.length > 1) upload = await packOperitFiles(files);
+      else if (source === "memory") upload = await prepareMemoryImport(file, config.memory_export_markers);
+      else upload = await prepareImportUpload(source, file);
       if (!live()) return;
       checkSize(upload.size);
       $("#upload-preview").textContent = upload === file && /\.zip$/i.test(file.name) ? "正在上传原包…" : "正在上传…";

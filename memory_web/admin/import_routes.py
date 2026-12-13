@@ -10,7 +10,7 @@ from fastapi import HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr
 from starlette.concurrency import run_in_threadpool
 
-from memory_core.imports.import_formats import MAX_UPLOAD_BYTES, MAX_JSON_BYTES, ImportSource
+from memory_core.imports.import_formats import MAX_UPLOAD_BYTES, MAX_JSON_BYTES, MEMORY_EXPORT_MARKERS, ImportSource
 from memory_core.imports.import_stream import iter_upload, upload_limit_message
 from memory_core.imports.imports import ImportStore
 from memory_core.storage.schema import IMPORT_APPROVAL_VERSION, IMPORT_LIFECYCLE_VERSION
@@ -52,6 +52,7 @@ def attach_imports(app, settings, require_space, *, enabled, model=None, clock=N
         source=store(space)
         return dict(configured=jobs.model.configured,max_upload_bytes=MAX_UPLOAD_BYTES,
             max_json_bytes=MAX_JSON_BYTES,auto_approve_supported=source.schema_version>=IMPORT_APPROVAL_VERSION,
+            memory_export_markers=MEMORY_EXPORT_MARKERS,
             lifecycle_supported=source.schema_version>=IMPORT_LIFECYCLE_VERSION,
             jobs=source.list_jobs(now=jobs.clock()))
 

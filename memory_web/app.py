@@ -78,6 +78,7 @@ from .models.recent_note_model import RecentNoteTidyModel
 from .models.summary_model import SummaryModel
 from .models.topic_summary_model import TopicSummaryModel
 from .admin.import_routes import attach_imports, is_import_upload
+from .admin.memory_export import download_memory
 
 LOG = logging.getLogger("memory_web")
 STATIC = Path(__file__).with_name("static")
@@ -511,6 +512,11 @@ def create_app(
         model=recent_note_models or RecentNoteTidyModel(settings, model_config=model_config))
     attach_imports(app,settings,require_space,enabled=version>=IMPORT_VERSION,
         model=daily.extraction_models,clock=daily_clock,embedder=embedder,embedding_model=model_name)
+
+    @app.get("/api/spaces/{space}/memory-export")
+    def memory_export(space: str):
+        require_space(space)
+        return download_memory(settings.dsn, space, version, daily.clock(), installed["settings"]["timezone"])
 
     @app.get('/api/spaces/{space}/access-key')
     def access_key(space: str):

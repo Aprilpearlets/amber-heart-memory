@@ -12,6 +12,7 @@ from threading import Event, Lock
 from time import sleep
 import unittest
 from unittest.mock import AsyncMock, patch
+from urllib.parse import unquote
 
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
@@ -22,6 +23,7 @@ from memory_core.conversations.conversations import ConversationStore
 from memory_core.conversations.chat_text import render_memories
 from memory_core.daily.daily_tasks import DailyTasks
 from memory_core.storage.db import background_lock, connect
+from memory_core.imports.import_formats import MEMORY_EXPORT_MARKERS
 from memory_core.imports.imports import ImportStore
 from memory_core.cards.pending_approval import PendingApprovalStore
 from memory_core.cards.review import ReviewStore
@@ -41,6 +43,7 @@ from memory_web.jobs.daily_extraction import DailyExtraction
 from memory_web.jobs.import_jobs import ImportBackoff, ImportJobs
 from memory_web.install import install_web
 from memory_web.admin.password import write_password
+from memory_web.admin.update_check import UpdateChecker
 from memory_web.testing.import_model import SyntheticImportHTTP, SyntheticImportFixed
 from memory_core.cards.extraction_contract import render_prompt
 
@@ -106,7 +109,7 @@ class WebImportTests(DatabaseTestCase):
             poll=patch.object(cls,'start',new=AsyncMock())
             poll.start()
             self.addCleanup(poll.stop)
-        self.application=create_app(self.settings)
+        self.application=create_app(self.settings, update_checker=UpdateChecker(enabled=False))
         self.http=TestClient(self.application,base_url=ORIGIN)
         self.http.__enter__()
         self.addCleanup(self.http.__exit__,None,None,None)
@@ -151,6 +154,75 @@ class WebImportTests(DatabaseTestCase):
     @staticmethod
     def prompt_material(body):
         return json.loads(body['messages'][0]['content'].rsplit('\n',2)[1])
+
+    def test_memory_download_empty_and_requires_admin_login(self):
+        path = "/api/spaces/one/memory-export"
+        guest = TestClient(self.application, base_url=ORIGIN)
+        self.addCleanup(guest.close)
+        self.assertEqual(guest.get(path).status_code, 401)
+        self.assertEqual(self.http.get("/api/spaces/unknown/memory-export").status_code, 404)
+        response = self.http.get(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.text.count("\n暂无\n"), 5)
+        self.assertIn("# 聊天原话（只包含最近 30 天）", response.text)
+        self.assertIn("\n".join(MEMORY_EXPORT_MARKERS), response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_memory_download_has_scoped_sections_and_cards_preview_in_same_space(self):
+        now = datetime.fromisoformat("2026-12-04T18:00:00+00:00")
+        self.application.state.daily.clock = lambda: now
+        config = SpaceConfiguration(self.owner)
+        config.set_persona("one", expected_revision=1, persona="合成人设")
+        config.set_core_memory("one", expected_revision=2, core_memory="合成核心记忆")
+        store = ConversationStore(self.app, "one")
+        for stamp, body in ((now - timedelta(days=7), "超期原话"), (now - timedelta(hours=1), "保留原话")):
+            turn = store.begin(dict(model="test", messages=[dict(role="user", content=body)]),
+                {"operation": "new"}, now=stamp)
+            store.finish(turn, content=f"{body}的回复", finish_reason="stop", now=stamp)
+        with connect(self.owner) as connection:
+            connection.execute("UPDATE memory_core.space_policies SET conversation_retention_days=7 WHERE bot_id='one'")
+            connection.execute(
+                """INSERT INTO memory_core.memory_items (bot_id,title,content,source_date,archive_reason,archived_at)
+                VALUES ('one','无日期卡','无日期正文',NULL,NULL,NULL),
+                       ('one','后来的卡','归档正文','2025-04','decay','2026-04-01T00:00:00+08:00'),
+                       ('one','较早的卡',%s,'2025',NULL,NULL),
+                       ('two','另一个空间','串空间检查','2024',NULL,NULL)""",
+                (f"较早正文\r## 1999-01-01\r\n{MEMORY_EXPORT_MARKERS[1]}",),
+            )
+            connection.execute(
+                """INSERT INTO memory_core.conversation_diaries
+                (bot_id,business_date,content,source_revision,source_digest,source_turn_ids,model)
+                VALUES ('one','2025-03-14','合成日记',0,repeat('a',64),ARRAY[%s]::bigint[],'test')""",
+                (turn["turn_id"],),
+            )
+        response = self.http.get("/api/spaces/one/memory-export")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("合成助手-2026-12-05.md", unquote(response.headers["content-disposition"]))
+        source = response.text
+        headings = [line for line in source.splitlines() if line.startswith("# ")]
+        self.assertEqual(headings[1:], ["# 人设", "# 核心记忆", "# 记忆卡", "# 日记", "# 聊天原话（只包含最近 7 天）"])
+        for content in ("合成人设", "合成核心记忆", "合成日记", "**01:00:00 · 合成读者**",
+                        "**01:00:00 · 合成助手**", "保留原话", "保留原话的回复", "已归档",
+                        "用于导入另一个琥珀之心", "产生模型费用"):
+            self.assertIn(content, source)
+        self.assertNotIn("超期原话", source)
+        self.assertNotIn("串空间检查", source)
+        start, end = MEMORY_EXPORT_MARKERS
+        cards = source.split(f"\n{start}\n", 1)[1].split(f"\n{end}\n", 1)[0]
+        self.assertEqual([line for line in cards.splitlines() if line.startswith("## ")],
+                         ["## 2025", "## 2025-04", "## 未注明"])
+        with connect(self.app) as connection:
+            self.assertEqual(connection.execute(
+                "SELECT count(*) AS n FROM memory_core.conversation_turns WHERE content_deleted_at IS NULL"
+            ).fetchone()["n"], 2)
+
+        response = self.upload("memory", cards.encode(), "export.md")
+        self.assertEqual(response.status_code, 200, response.text)
+        preview = self.post(f"{self.path}/{response.json()['id']}/preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        plan = preview.json()
+        self.assertEqual((plan["memory_count"], plan["skipped_count"], plan["model_calls_min"]), (3, 0, 3))
+        self.assertEqual(self.responses.calls, [])
 
     def test_admin_upload_preview_confirm_and_default_http_model_to_pending(self):
         response=self.upload()

@@ -1,5 +1,5 @@
 import {coreMemoryPage, memosPage} from "./memos.js?v=40";
-import {importsPage} from "./imports.js?v=79";
+import {importsPage} from "./imports.js?v=80";
 import {readPersonaFile} from "./persona-file.js?v=1";
 import {MANUAL} from "./manual.js?v=2";
 import {modelSettingsPage} from "./model-settings.js?v=14";
@@ -1993,8 +1993,9 @@ async function settingsPage(main, initialize, epoch, read) {
   const spaceSection = state.spaces.length > 1
     ? `<label class="space-settings"><span>记忆空间</span><select id="space">${state.spaces.map((space) => `<option value="${esc(space.id)}" ${space.id === state.space ? "selected" : ""}>${esc(space.name)}</option>`).join("")}</select></label>`
     : "";
+  const exportRow = `<a class="setting-row" href="${appPath(url("/memory-export"))}" download><span>导出记忆</span></a>`;
   const groups = SETTINGS_GROUPS.map(([title, pages]) => `<section class="settings-group"><h2>${title}</h2>${Object.entries(pages).map(([page, [label]]) =>
-    `<a class="setting-row" href="${pageURL(page)}" data-go="${page}"><span>${label}</span><span class="setting-chevron" aria-hidden="true">›</span></a>`).join("")}</section>`).join("");
+    `<a class="setting-row" href="${pageURL(page)}" data-go="${page}"><span>${label}</span><span class="setting-chevron" aria-hidden="true">›</span></a>`).join("")}${title === "记忆" ? exportRow : ""}</section>`).join("");
   main.innerHTML = `${spaceSection}<nav class="settings-groups" aria-label="设置项目">${groups}</nav>${logoutHTML()}${config.version ? `<p class="meta app-version">当前版本 v${esc(config.version)}</p>` : ""}`;
   wireGo(main);
   wireSpaceSelector();

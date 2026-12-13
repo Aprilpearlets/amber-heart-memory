@@ -221,6 +221,7 @@ def _split(source, key, title, segments, settings, *, assistant_key=None, assist
 
 UNDATED_MEMORY = "未注明"
 MEMORY_HEADING_HELP = "可以写 ## 2025-03-14、## 2025-03、## 2025，不记得日期写 ## 未注明"
+MEMORY_EXPORT_MARKERS = ("<!-- 琥珀之心记忆卡·开始 -->", "<!-- 琥珀之心记忆卡·结束 -->")
 
 
 def memory_heading_date(text):
