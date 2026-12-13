@@ -1712,7 +1712,7 @@ async function summariesPage(main, epoch, read) {
   const time = (item) => `${(item.start_at || "").slice(11, 16)}–${(item.end_at || "").slice(11, 16)}`;
   main.innerHTML = `<section id="summary-library" aria-label="及时摘要记录">${[...days].map(([day, items], index) =>
     `<details class="summary-day" ${index === 0 ? "open" : ""}><summary><span>${diaryDate(day)}</span></summary>${items.map((item) =>
-      `<article class="summary-entry card" data-summary="${esc(item.id)}"><h2 class="summary-when">${esc(time(item))}</h2><div class="summary-reader"></div></article>`).join("")}</details>`).join("")}<p class="muted summary-retention">只保留最近 15 天，更早的日子可以看日记。</p></section>`;
+      `<article class="summary-entry card" data-summary="${esc(item.id)}"><h2 class="summary-when">${esc(time(item))}</h2><div class="summary-reader"></div></article>`).join("")}</details>`).join("")}<p class="muted summary-retention">只保留最近 30 天，更早的日子可以看日记。</p></section>`;
   function show(target, saved) {
     const editButton = saved.revision
       ? '<div class="summary-actions"><button type="button" class="quiet edit-summary">编辑</button></div>'

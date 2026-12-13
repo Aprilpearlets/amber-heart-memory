@@ -405,7 +405,7 @@ class SummaryTests(DatabaseTestCase):
                 3,
             )
 
-    def test_summaries_expire_after_fifteen_days_while_raw_conversation_stays(self):
+    def test_summaries_expire_after_thirty_days(self):
         self.summary = SummaryStore(
             self.app,
             "one",
@@ -413,14 +413,12 @@ class SummaryTests(DatabaseTestCase):
         )
         self.seed(4)
         self.save_next("一级")
-        self.store.expire(now=self.now + timedelta(days=14))
+        self.store.expire(now=self.now + timedelta(days=29))
         with connect(self.app) as c:
             self.assertIsNotNone(c.execute("SELECT content FROM memory_core.conversation_summaries").fetchone()["content"])
-        self.store.expire(now=self.now + timedelta(days=16))
+        self.store.expire(now=self.now + timedelta(days=31))
         with connect(self.app) as c:
             self.assertIsNone(c.execute("SELECT content FROM memory_core.conversation_summaries").fetchone()["content"])
-            self.assertEqual(c.execute(
-                "SELECT count(*) AS n FROM memory_core.conversation_turns WHERE content_deleted_at IS NULL").fetchone()["n"] > 0, True)
 
     def test_cross_worker_job_lock_prevents_duplicate_model_work(self):
         other = SummaryStore(self.app, "one")

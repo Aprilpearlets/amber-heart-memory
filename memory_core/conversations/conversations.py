@@ -16,7 +16,7 @@ from .conversation_history import ConversationHistory
 
 # Instant summaries only serve the current day (later days are covered by diaries),
 # so they are kept for 15 days even when raw conversations are kept longer.
-SUMMARY_RETENTION_DAYS = 15
+SUMMARY_RETENTION_DAYS = 30
 
 
 def invalidate_summaries(c, space, ids, timestamp, *, retention_now=None):

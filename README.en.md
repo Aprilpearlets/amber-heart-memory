@@ -420,7 +420,7 @@ The admin web app has connection guides under "Settings → Access keys" (设置
 - Deleting messages or editing earlier messages in the chat app doesn't affect what the AI sees. To redo something, you can only regenerate the last turn, or rewrite the last message and send it again.
 - If you switch back to an older reply version in the app, the AI still remembers the last generated version.
 - Be sure to set the persona in Amber Heart. It replaces the system prompt sent by your chat app. Amber Heart also uses it when organizing memory cards and writing diaries each night.
-- Original chat messages are kept for 30 days and same-day summaries for 15 days, then cleaned up automatically; memory cards, topic summaries and diaries that have already been generated are not affected.
+- Original chat messages and same-day summaries are both kept for 30 days, then cleaned up automatically; memory cards, topic summaries and diaries that have already been generated are not affected.
 
 ## Upgrading
 
