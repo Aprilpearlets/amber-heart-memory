@@ -4,6 +4,32 @@ English | [中文](CHANGELOG.md)
 
 What changed in each version. To upgrade, see [Upgrading](README.en.md#upgrading) in the README: run `git pull` in the install directory, then `./install.sh`; configuration and data are kept.
 
+## v0.8.0 · 2026-12-12
+
+- **Recall sentinel (switch it on or off yourself)**: before looking for memories, it reads the last two rounds of the conversation and fills in what your message leaves out, then searches with that. Even a short reply like “Never mind, she doesn't drink it anyway” can now find the right memories.
+  - Off by default. Turn it on in “Settings → Sentinel”, then pick a sentinel model in “Model configuration → Background models”. Each chat round makes one extra call to that model.
+  - You can fill in a nickname list, matching nicknames and shorthand to the person or thing they mean.
+  - Which models work well is in the memory manual. The chat history page shows the sentence actually used to search for memories each round.
+- **Add a memory from chat**: tick a few rounds on the history page to have a memory card written for them right away, outside the daily limit.
+- **Export memories**: one-click export to Markdown (which can be imported back) or JSON.
+- **Topic summaries**
+  - If recall hits only one card inside a summary, that original card is used; only when several are hit does the summary step in, with the two most relevant original cards attached. At most two summaries per round.
+  - Fix: previously, if any topic had more than 30 cards in a month, no topic got summarized at all. Oversized months are now split by time into several summaries of at most 30 cards each. Summaries that never appeared because of this are filled in automatically after upgrading.
+  - The health topic is now written as a brief medical history.
+  - When a summary fails, the overview says why; after fixing it you can tap “Retry” right away instead of waiting a month.
+- **Import**
+  - Failed items now say why, with a “Go to model configuration” link when it is something you can fix.
+  - Configuration problems such as a wrong key or no balance pause the import the first time they appear; fix them and continue. The import also pauses if the first 3 files all fail for the same reason.
+  - Fixed Kelivo backups (ZIP64 format) failing to import.
+- **Recall**
+  - The graph starting-point threshold is now calibrated per embedding model. With Gemini Embedding 2 it previously had no effect.
+  - The standard for the AI marking which memories it used is looser: if it drew on a memory, that counts.
+  - The total recall time limit goes from 8 to 20 seconds.
+- **Same-day summaries** are kept for 30 days instead of 15.
+- The getting-started guide now includes writing the persona. Notices use small dots instead of whole red paragraphs, and many messages are written in plainer words.
+
+After upgrading, old default values in your configuration (the 8-second recall limit) are updated automatically; nothing to change by hand.
+
 ## v0.7.0 · 2026-11-29
 
 - Models are now configured in the admin page, with no `.env` editing and no restart. “Settings → Model configuration” has three tabs:
