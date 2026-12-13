@@ -28,23 +28,39 @@ class DailyTopicSummaries:
         plans = await run_in_threadpool(store.plans,task['business_date'],now=self.clock())
         window_issues = []
         failure_record_lost = False
-        for plan in plans:
-            if plan['state']=='waiting':
-                continue
-            window = dict(topic=plan['topic']['name'], start_month=plan['start_month'], end_month=plan['end_month'])
-            if plan['state']=='overflow':
-                window_issues.append(dict(window, kind='overflow', card_count=len(plan['cards']),
-                    max_cards=store.summary_policy.maximum_cards))
-                continue
-            batch = None
-            try:
-                prepared = await run_in_threadpool(store.prepare,task,plan,now=self.clock())
-                batch, prompt = prepared['batch'], prepared['prompt']
-                if prompt is None:
-                    continue
 
+        async def record_failure(plan, batch_id, exc):
+            nonlocal failure_record_lost
+            code = getattr(exc,'code',None) or 'topic_summary_generation_failed'
+            window_issues.append(dict(topic=plan['topic']['name'], start_month=plan['start_month'],
+                end_month=plan['end_month'], kind='failed', code=code))
+            LOG.warning("topic_summary window failed space=%s topic=%s start=%s end=%s code=%s",
+                task['bot_id'], plan['topic']['id'], plan['start_month'], plan['end_month'], code)
+            if batch_id is not None:
+                try:
+                    await run_in_threadpool(store.fail,task,batch_id,code,now=self.clock())
+                except Exception as error:
+                    failure_record_lost = True
+                    LOG.warning("topic_summary could not record failure batch=%s error=%s",batch_id,type(error).__name__)
+
+        # Reserve every part before the first model call. An interrupted run can
+        # then resume even a small part that would no longer qualify on its own.
+        prepared = []
+        for plan in plans:
+            if plan['state']!='ready':
+                continue
+            try:
+                part = await run_in_threadpool(store.prepare,task,plan,now=self.clock())
+            except Exception as exc:
+                await record_failure(plan,None,exc)
+                continue
+            if part['prompt'] is not None:
+                prepared.append((plan,part['batch']['id'],part['prompt']))
+
+        for plan, batch_id, prompt in prepared:
+            try:
                 def record(event):
-                    store.record_usage(task,batch['id'],event,now=self.clock())
+                    store.record_usage(task,batch_id,event,now=self.clock())
 
                 for attempt in range(2):
                     raw = await run_in_threadpool(self.models.generate,prompt,record)
@@ -54,19 +70,9 @@ class DailyTopicSummaries:
                     except TopicSummaryFormatError:
                         if attempt==1:
                             raise
-                await run_in_threadpool(store.publish,task,batch['id'],parsed,now=self.clock())
+                await run_in_threadpool(store.publish,task,batch_id,parsed,now=self.clock())
             except Exception as exc:
-                code = getattr(exc,'code',None) or 'topic_summary_generation_failed'
-                window_issues.append(dict(window, kind='failed', code=code))
-                LOG.warning("topic_summary window failed space=%s topic=%s start=%s end=%s code=%s",
-                    task['bot_id'], plan['topic']['id'], plan['start_month'], plan['end_month'], code)
-                if batch is not None:
-                    try:
-                        await run_in_threadpool(store.fail,task,batch['id'],code,now=self.clock())
-                    except Exception as error:
-                        failure_record_lost = True
-                        LOG.warning("topic_summary could not record failure batch=%s error=%s",
-                            batch['id'], type(error).__name__)
+                await record_failure(plan,batch_id,exc)
         if failure_record_lost:
             # Recover any surviving generating reservations on the same cycle.
             await run_in_threadpool(tasks.progress,task,dict(window_issues=window_issues))
@@ -81,6 +87,6 @@ class DailyTopicSummaries:
                     (task['bot_id'],task['business_date'])).fetchone()
         result = await run_in_threadpool(counts)
         result['waiting_windows'] = sum(p['state']=='waiting' for p in plans)
-        result['failed_windows'] = sum(issue['kind']=='failed' for issue in window_issues)
+        result['failed_windows'] = len(window_issues)
         result['window_issues'] = window_issues
         await run_in_threadpool(tasks.finish,task,now=self.clock(),result=result)

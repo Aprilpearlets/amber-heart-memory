@@ -13,6 +13,7 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from memory_core.storage.config import Settings
+from memory_core.daily.daily_policy import DailySettings
 from memory_core.daily.daily_tasks import DailyTasks
 from memory_core.storage.db import connect
 from memory_core.storage.install import install
@@ -106,42 +107,52 @@ class TopicWebTests(DatabaseTestCase):
         self.assertEqual(overview['topic_summaries']['window_issues'], [])
         self.assertIn('2026-10',self.model.calls[0]);self.assertNotIn('主题总结未配置',self.model.calls[0])
 
-    def test_overflow_skips_one_window_and_other_windows_can_publish(self):
+    def test_legacy_overflow_task_retries_and_publishes_balanced_parts_without_migration(self):
         topics = {topic['preset_key']: topic for topic in self.store.topics()}
         work = topics['work']['id']
-        overflow = self.seed(('2026-09-01',)*41)
-        self.seed(('2026-10-01',)*40)
+        cards = self.seed(('2026-09-01',)*31)
         self.seed(topic_id=work)
 
         tasks = DailyTasks(self.app, 'one')
-        before_retry = self.now - timedelta(minutes=6)
         with tasks.run_lock() as acquired:
             self.assertTrue(acquired)
-            task = tasks.claim('topic_summaries', '2026-11-03', now=before_retry)
-            tasks.fail(task, 'topic_summary_window_overflow', now=before_retry)
+            task = tasks.claim('topic_summaries', '2026-11-03', now=self.now)
+            tasks.fail(task, 'topic_summary_window_overflow', now=self.now)
+        http, _ = self.client()
+        self.assertEqual(http.get('/api/spaces/one/overview').json()['topic_summaries']['status'], 'waiting')
         with patch.dict(os.environ):
             os.environ.pop('MEMORY_TOPIC_SUMMARY_MAX_CARDS', None)
             os.environ.pop('MEMORY_TOPIC_SUMMARY_MIN_CARDS', None)
             jobs = self.jobs()
             self.tick(jobs)
+            self.assertEqual(self.model.calls, [])
+            self.assertIsNone(self.batch())
+            self.now = NOW + timedelta(days=1)
+            self.tick(jobs)
             self.tick(jobs)
 
-        self.assertEqual(len(self.model.calls), 2)
+        self.assertEqual(len(self.model.calls), 3)
         with connect(self.app) as c:
-            batches = c.execute("""SELECT b.topic_id,b.window_start,b.status,count(s.memory_id) AS sources
+            batches = c.execute("""SELECT b.topic_id,b.window_start,b.status,array_agg(s.memory_id ORDER BY s.ordinal) AS sources
                 FROM memory_core.topic_summary_batches b JOIN memory_core.topic_summary_sources s ON s.batch_id=b.id
-                WHERE b.bot_id='one' GROUP BY b.id ORDER BY b.topic_id""").fetchall()
-            remaining = c.execute("""SELECT count(*) AS n FROM memory_core.memory_items
-                WHERE id=ANY(%s) AND parent_reflection_id IS NULL AND gardener_result IS NULL""", (overflow,)).fetchone()
-        self.assertEqual({(r['topic_id'],r['window_start'],r['status'],r['sources']) for r in batches},
-                         {(self.topic,'2026-10','pending',40),(work,'2026-10','pending',5)})
-        self.assertEqual(remaining['n'], 41)
-        http, _ = self.client()
+                WHERE b.bot_id='one' GROUP BY b.id ORDER BY b.id""").fetchall()
+            resumed = c.execute("SELECT state,attempts,last_error_code FROM memory_core.daily_tasks WHERE task_kind='topic_summaries' AND bot_id='one'").fetchone()
+        self.assertEqual([(row['window_start'],row['sources']) for row in batches if row['topic_id']==self.topic],
+                         [('2026-09',cards[:16]),('2026-09',cards[16:])])
+        self.assertEqual([len(row['sources']) for row in batches if row['topic_id']==work], [5])
+        self.assertTrue(all(row['status']=='pending' for row in batches))
+        self.assertEqual(resumed, dict(state='done', attempts=2, last_error_code=None))
         overview = http.get('/api/spaces/one/overview').json()['topic_summaries']
         self.assertEqual(overview['status'], 'done')
-        self.assertEqual(overview['window_issues'], [dict(kind='overflow', topic=topics['interests']['name'],
-            start_month='2026-09', end_month='2026-09', card_count=41, max_cards=40)])
+        self.assertEqual(overview['window_issues'], [])
         self.assertEqual(http.get('/api/spaces/two/overview').json()['topic_summaries']['window_issues'], [])
+
+        self.now = NOW + timedelta(days=3)
+        self.tick(jobs)
+        with connect(self.app) as c:
+            saved = c.execute("SELECT status,summary_card_id FROM memory_core.topic_summary_batches WHERE bot_id='one'").fetchall()
+        self.assertTrue(all(batch['status']=='approved' and batch['summary_card_id'] for batch in saved))
+        self.assertEqual(len({batch['summary_card_id'] for batch in saved}),3)
 
     def test_bad_window_retries_format_once_then_other_windows_continue(self):
         self.seed(('2026-09-01',)*5 + ('2026-10-01',)*5)
@@ -200,6 +211,75 @@ class TopicWebTests(DatabaseTestCase):
         self.now=NOW+timedelta(days=1);self.tick(self.jobs());self.assertEqual(len(self.model.calls),1)
         self.now=NOW.replace(month=12);self.tick(self.jobs());self.assertEqual(len(self.model.calls),2)
         self.assertEqual(self.batch()['window_end'],'2026-11')
+
+    @patch.dict(os.environ, {'MEMORY_TOPIC_SUMMARY_MIN_CARDS':'5', 'MEMORY_TOPIC_SUMMARY_MAX_CARDS':'5'})
+    def test_rejected_and_revoked_parts_defer_only_their_sources(self):
+        self.config.set_auto_approval('one', expected_revision=1, enabled=False)
+        ids = self.seed(('2026-10-01',)*16)
+        jobs = self.jobs()
+        self.tick(jobs)
+        with connect(self.app) as c:
+            batches = c.execute("SELECT * FROM memory_core.topic_summary_batches WHERE bot_id='one' ORDER BY id").fetchall()
+        rejected, revoked, approved, pending = batches
+
+        def approve(batch):
+            return self.store.approve(batch['id'], expected_version=batch['version'],
+                expected_policy_revision=batch['policy_revision'], request_key=f"split-{batch['id']}",
+                embedder=self.embedder, now=self.now)
+
+        self.store.reject(rejected['id'],expected_version=rejected['version'],now=self.now,daily=DailySettings())
+        first_approved = approve(revoked)
+        self.store.revoke(revoked['id'],expected_version=first_approved['version'],now=self.now,daily=DailySettings())
+        keep = approve(approved)
+        next_month_ids = self.seed(('2026-11-01',)*4)
+        self.now = NOW + timedelta(days=1)
+        self.tick(jobs)
+        self.assertEqual(len(self.model.calls),4)
+
+        self.now = NOW.replace(month=12)
+        self.tick(jobs)
+        with connect(self.app) as c:
+            current = c.execute("""SELECT b.window_start,b.window_end,array_agg(s.memory_id ORDER BY s.ordinal) AS sources
+                FROM memory_core.topic_summary_batches b JOIN memory_core.topic_summary_sources s ON (s.batch_id,s.bot_id)=(b.id,b.bot_id)
+                WHERE b.cycle_date='2026-12-03' AND b.bot_id='one' AND b.status='pending' GROUP BY b.id ORDER BY b.id""").fetchall()
+        self.assertEqual([mid for row in current for mid in row['sources']],ids[:8]+next_month_ids)
+        self.assertEqual(len(current),3)
+        self.assertEqual({(row['window_start'],row['window_end']) for row in current},{('2026-10','2026-11')})
+        self.assertEqual(self.store.detail(pending['id'])['batch']['status'],'pending')
+        self.assertEqual(self.store.detail(approved['id'])['batch']['summary_card_id'],keep['summary_card_id'])
+
+    @patch.dict(os.environ, {'MEMORY_TOPIC_SUMMARY_MIN_CARDS':'5', 'MEMORY_TOPIC_SUMMARY_MAX_CARDS':'5'})
+    def test_interruption_resumes_reserved_part_below_monthly_minimum(self):
+        ids = self.seed(('2026-10-01',)*6)
+        jobs = self.jobs()
+        tasks = DailyTasks(self.app,'one')
+        generate = self.model.generate
+
+        class Interrupted(BaseException):
+            pass
+
+        def stop_before_second_part(prompt, record):
+            if self.model.calls:
+                raise Interrupted()
+            with connect(self.app) as c:
+                count = c.execute("SELECT count(*) AS n FROM memory_core.topic_summary_batches WHERE status='generating'").fetchone()
+            self.assertEqual(count['n'], 2)
+            return generate(prompt,record)
+
+        with tasks.run_lock() as acquired:
+            self.assertTrue(acquired)
+            task = tasks.claim('topic_summaries','2026-11-03',now=self.now)
+            with patch.object(self.model,'generate',side_effect=stop_before_second_part), self.assertRaises(Interrupted):
+                asyncio.run(jobs.handlers['topic_summaries'](task,None,tasks,self.now))
+        second = self.batch()
+        self.assertEqual(second['status'],'generating')
+
+        self.tick(jobs)
+        self.assertEqual(self.batch()['id'],second['id'])
+        self.assertEqual(self.batch()['status'],'pending')
+        self.assertEqual(len(self.model.calls),2)
+        self.assertEqual([int(mid) for mid in re.findall(r'^\[(\d+)\]',self.model.calls[-1],re.M)],ids[3:])
+
     def test_concurrent_daily_workers_and_existing_failed_retry_use_one_batch(self):
         self.seed()
         async def run():

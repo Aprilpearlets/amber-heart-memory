@@ -208,8 +208,10 @@ class Catalog:
                 latest_summary = connection.execute("""SELECT state,business_date,last_error_code,result->'window_issues' AS window_issues
                     FROM memory_core.daily_tasks WHERE bot_id=%s AND task_kind='topic_summaries' ORDER BY business_date DESC LIMIT 1""",(space,)).fetchone()
                 if latest_summary:
-                    summaries['window_issues'] = latest_summary.pop('window_issues') or []
-                    if topic_summary_configured:
+                    summaries['window_issues'] = [issue for issue in latest_summary.pop('window_issues') or []
+                                                  if issue.get('kind')=='failed']
+                    legacy_overflow = latest_summary['last_error_code']=='topic_summary_window_overflow'
+                    if topic_summary_configured and not legacy_overflow:
                         summaries.update(latest_summary,status=latest_summary['state'])
             archive_health = (receipt_health(connection, space, self.archive_policy, now)
                 if installation['version'] >= ARCHIVE_VERSION else None)

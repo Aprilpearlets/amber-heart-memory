@@ -1,5 +1,6 @@
 """Durable monthly proposals; source bodies are read live, never copied here."""
 
+from collections import defaultdict
 from datetime import date, datetime
 
 from psycopg.types.json import Jsonb
@@ -12,7 +13,7 @@ from ..cards.graph_store import GraphStore
 from ..storage.schema import TOPIC_SUMMARY_VERSION
 from ..storage.space import RevisionConflict, read_policy
 from .topic_summary_contract import context_hash, digest, source_hash, validate_response
-from .topic_summary_policy import TOPIC_KEYS, TopicSummarySettings, event_date, plan_windows
+from .topic_summary_policy import TOPIC_KEYS, TopicSummarySettings, event_date, next_month, plan_windows
 from .topic_summary_review import TopicSummaryReview
 from .topic_summary_text import EVENT_SPAN, build_prompt
 
@@ -90,23 +91,48 @@ class TopicSummaryStore(TopicSummaryReview, GraphStore):
             policy = read_policy(c, self.space_id)
             topics = c.execute('SELECT * FROM memory_core.topics WHERE bot_id=%s AND preset_key=ANY(%s) ORDER BY id',
                 (self.space_id, list(TOPIC_KEYS))).fetchall()
-            batches = c.execute("SELECT * FROM memory_core.topic_summary_batches WHERE bot_id=%s AND status IN ('generating','pending','rejected','revoked')", (self.space_id,)).fetchall()
+            batches = c.execute("""SELECT b.id,b.topic_id,b.window_start,b.window_end,b.status,b.reconsider_at,
+                array_agg(s.memory_id ORDER BY s.ordinal) AS source_ids,
+                array_agg(s.source_hash ORDER BY s.ordinal) AS source_hashes
+                FROM memory_core.topic_summary_batches b JOIN memory_core.topic_summary_sources s
+                ON (s.batch_id,s.bot_id)=(b.id,b.bot_id)
+                WHERE b.bot_id=%s AND (b.status IN ('generating','pending','rejected','revoked')
+                    OR (b.cycle_date=%s AND b.status='failed' AND b.error_code='generation_interrupted'))
+                GROUP BY b.id ORDER BY b.id DESC""", (self.space_id,cycle_date)).fetchall()
             cards = c.execute("""SELECT * FROM memory_core.memory_items WHERE bot_id=%s AND item_kind='atomic'
                 AND archive_reason IS NULL AND parent_reflection_id IS NULL AND gardener_result IS NULL ORDER BY id""", (self.space_id,)).fetchall()
+        blocked, deferred, interrupted = set(), {}, defaultdict(list)
+        for batch in batches:
+            ids = set(batch['source_ids']) - {None}
+            if batch['status']=='failed':
+                interrupted[batch['topic_id']].append(batch)
+            elif batch['status'] in ('generating','pending') or (batch['reconsider_at'] and now < datetime.fromisoformat(batch['reconsider_at'])):
+                blocked.update(ids)
+            else:
+                after = next_month(batch['window_end'])
+                for mid in ids:
+                    deferred[mid] = max(deferred.get(mid, ''), after)
+
         result = []
         for topic in topics:
-            blocked, deferred = [], []
-            for batch in batches:
-                if batch['topic_id'] != topic['id']:
+            available = {r['id']: r for r in cards if r['primary_topic_id']==topic['id'] and r['id'] not in blocked}
+            windows = []
+            # A reserved part may be smaller than the monthly minimum. Resume
+            # its original sources even if a sibling has already been published.
+            for batch in interrupted[topic['id']]:
+                ids = batch['source_ids']
+                end = batch['window_end']
+                if len(ids) > self.summary_policy.maximum_cards or not all(
+                    mid in available and deferred.get(mid,'') <= end and source_hash(available[mid]) == saved_hash
+                    for mid, saved_hash in zip(ids,batch['source_hashes'])
+                ):
                     continue
-                pair = (batch['window_start'], batch['window_end'])
-                if batch['status'] in ('generating','pending') or (batch['reconsider_at'] and now < datetime.fromisoformat(batch['reconsider_at'])):
-                    blocked.append(pair)
-                else:
-                    deferred.append(pair)
-            windows = plan_windows([r for r in cards if r['primary_topic_id'] == topic['id']],
-                cycle_month=cycle.strftime('%Y-%m'), core=self.settings, policy=self.summary_policy,
-                blocked=blocked, deferred=deferred)
+                windows.append(dict(start_month=batch['window_start'], end_month=end, state='ready',
+                    cards=[available.pop(mid) for mid in ids]))
+            windows.extend(plan_windows(available.values(), cycle_month=cycle.strftime('%Y-%m'), core=self.settings,
+                policy=self.summary_policy, deferred={mid: deferred[mid] for mid in available if mid in deferred}))
+            windows.sort(key=lambda window: (window['start_month'], event_date(window['cards'][0],self.settings),
+                                            window['cards'][0]['id']))
             for window in windows:
                 result.append(dict(window, topic=topic, policy_revision=policy['revision'],
                     context_digest=context_hash(policy,topic), cycle_date=cycle_date))
@@ -132,6 +158,13 @@ class TopicSummaryStore(TopicSummaryReview, GraphStore):
             stamp = format_timestamp(now,self.settings)
             if batch and batch['status'] not in ('failed','generating'):
                 return dict(batch=batch, prompt=None)
+            occupied = c.execute("""SELECT 1 FROM memory_core.topic_summary_sources s
+                JOIN memory_core.topic_summary_batches b ON (b.id,b.bot_id)=(s.batch_id,s.bot_id)
+                WHERE s.bot_id=%s AND s.memory_id=ANY(%s) AND b.id IS DISTINCT FROM %s
+                    AND (b.status IN ('generating','pending') OR b.reconsider_at::timestamptz>%s)
+                LIMIT 1""", (self.space_id,ids,batch['id'] if batch else None,now)).fetchone()
+            if occupied:
+                raise SummarySourceChanged('来源卡片正在其他总结中整理或等待顺延')
             if batch is None:
                 batch = c.execute('''INSERT INTO memory_core.topic_summary_batches
                     (bot_id,topic_id,cycle_date,window_start,window_end,request_key,policy_revision,context_digest,created_at,updated_at)

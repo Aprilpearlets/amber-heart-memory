@@ -60,27 +60,43 @@ class WindowTests(unittest.TestCase):
         self.assertEqual([(r['start_month'],r['end_month'],r['state']) for r in rows],[('2026-08','2026-09','ready'),('2026-10','2026-10','waiting')])
         self.assertEqual(next_month('2026-12'),'2027-01')
         self.assertEqual(event_date(self.cards([None])[0],Settings(3)).isoformat(),'2026-11-01')
-    def test_year_boundary_timezone_and_reserved_tail(self):
+    def test_year_boundary_timezone_and_partial_dates(self):
         rows=plan_windows(self.cards(['2025-12-01','2026-01-01']),cycle_month='2026-02',core=Settings(3),policy=TopicSummarySettings(2,30))
         self.assertEqual((rows[0]['start_month'],rows[0]['end_month']),('2025-12','2026-01'))
         row=self.cards(['2026-10-01T00:30:00+00:00'])[0]
         self.assertEqual(event_date(row,Settings(3,timezone='America/Los_Angeles')).isoformat(),'2026-09-30')
-        reserved=self.plans(['2026-09-01'],blocked=[('2026-10','2026-10')])[0]
-        self.assertEqual(reserved['end_month'],'2026-09')
         with self.assertRaises(ValueError):event_date(self.cards(['invalid'])[0],Settings(3))
         partial=self.cards(['2025-07','2025'])
         self.assertEqual([event_date(row,Settings(3)).isoformat() for row in partial],['2025-07-01','2025-01-01'])
         self.assertEqual([(r['start_month'],r['end_month']) for r in self.plans(['2025','2025-07'])],[('2025-01','2025-07')])
         with self.assertRaises(ValueError):TopicSummarySettings(0,30)
 
-    def test_whole_month_overflow_is_not_truncated(self):
-        row=self.plans(['2026-10-01']*5)[0]
-        self.assertEqual((row['state'],len(row['cards'])),('overflow',5))
+    def test_large_windows_split_in_order_and_keep_whole_days_where_possible(self):
+        cases = [
+            (['2026-10-01']*31, [16,15]),
+            (['2026-10-01']*30+['2026-10-02'], [16,15]),
+            (['2026-10-01']*18+['2026-10-02']*13, [18,13]),
+            (['2026-10-01']*20+['2026-10-02']*20+['2026-10-03']*20, [30,30]),
+            (['2026-10-01']*61, [21,20,20]),
+        ]
+        for days, sizes in cases:
+            with self.subTest(sizes=sizes):
+                cards = self.cards(days)
+                parts = plan_windows(list(reversed(cards)), cycle_month='2026-11', core=Settings(3),
+                    policy=TopicSummarySettings())
+                self.assertEqual([len(part['cards']) for part in parts], sizes)
+                self.assertEqual([card for part in parts for card in part['cards']], cards)
+                self.assertEqual({(part['start_month'],part['end_month'],part['state']) for part in parts},
+                                 {('2026-10','2026-10','ready')})
+        parts = plan_windows(self.cards(['2026-10-01']*5), cycle_month='2026-11', core=Settings(3),
+            policy=TopicSummarySettings(5,3))
+        self.assertEqual([len(part['cards']) for part in parts], [3,2])
     def test_rejected_window_extends_even_if_later_month_has_no_cards(self):
         dates=['2026-09-01','2026-09-02']
-        row=self.plans(dates,deferred=[('2026-09','2026-09')])[0]
+        row=self.plans(dates,deferred={1:'2026-10',2:'2026-10'})[0]
         self.assertEqual((row['end_month'],row['state']),('2026-10','ready'))
-        self.assertEqual(self.plans(dates,blocked=[('2026-09','2026-09')]),[])
+        unrelated = self.plans(dates,deferred={9:'2026-10'})[0]
+        self.assertEqual((unrelated['end_month'],unrelated['state']),('2026-09','ready'))
     def test_prompt_uses_space_names_health_style_and_possible_milestone(self):
         card=self.cards(['2026-10-01'])[0] | dict(title='合成健康记录',content='合成读者记录了症状。',is_milestone=True)
         text=build_prompt(dict(name='健康与身体',preset_key='health'),[card],dict(user=dict(name='合成读者'),assistant=dict(name='合成助手')),Settings(3),'2026-10','2026-10')
