@@ -1065,6 +1065,8 @@ class UpgradeTests(DatabaseTestCase):
                 self.assertEqual(after_policy.pop("persona"), "")
                 self.assertTrue(after_policy.pop("auto_approve_enabled"))
                 self.assertTrue(after_policy.pop("period_notes_enabled"))
+                self.assertFalse(after_policy.pop("recall_sentinel_enabled"))
+                self.assertEqual(after_policy.pop("recall_sentinel_names"), "")
                 removed_columns = set(before_policy) - set(after_policy)
                 self.assertEqual(len(removed_columns), 1)
                 self.assertEqual(after_policy.pop("core_memory"), "\n".join(before_policy.pop(removed_columns.pop())))
