@@ -29,10 +29,10 @@ PROMPT = '''你是一个记忆整理助手。和{assistant_name}聊天的是{use
 - 出现亲密或性相关的内容时，照实记录，允许直白的词汇，不含糊其辞，不用“那种事”“私密部位”“不可描述”之类的模糊代称替换或跳过；表述清楚即可，不过度铺陈细节。
 - 只有原卡明确写出某方认为、意识到或决定了什么，才保留那份观点；不要替任何一方产生新的感悟。
 - 不必写进全部材料。只有正文确实承载了某张卡的内容，才把它标为 written；只是读过或提到主题名不算。
-- 跨月写清月份；只有日期确有意义时才写到日。阶段约定保留适用时间与场景，不写成永久规则。
+- 跨月写清月份；{date_detail}。阶段约定保留适用时间与场景，不写成永久规则。
 - 明显属于窗口之外的往事、与本主题无关或不需要写入的内容，都标为 skipped，不猜年份或擅自改日期。
 - 不自行写「事件跨度」，程序会按实际写入的来源统一添加。
-- 每条主题总结正文 80–350 字，这是硬限制。
+- 每条主题总结正文 {body_length} 字，这是硬限制。
 
 输出：
 - 每个窗口只输出 0 或 1 篇总结；没有适合写的内容就输出空数组，全部来源标为 skipped。
@@ -46,7 +46,14 @@ PROMPT = '''你是一个记忆整理助手。和{assistant_name}聊天的是{use
 '''
 
 NARRATIVE_STYLE = '按时间叙述发生了什么、双方经历了什么、有哪些变化；不强求结论，不把尚未结束的事写成已经结束。'
-HEALTH_STYLE = '按月写成病历式记录，分清时间、症状或疾病、用药或处理以及已知结果。主要记录{user_name}本人的健康；他人的健康只有直接影响到{user_name}时才作为背景。不同人物、疾病和处理过程分开，缺失的信息不要补造。'
+HEALTH_STYLE = (
+    '用简要病史写法：按时间写清什么时候、什么病或症状、大概持续多久、最后怎么样。'
+    '不写药名、剂量、用法和中途已经结束的处理决定。除病情本身外，只保留对药物或食物的明显不良反应（写清是什么引起了什么），'
+    '以及到窗口末还没结束的事（只写还在进行，不写过程）。'
+    '不写{assistant_name}当时的判断、提醒、要求或制止。'
+    '只写{user_name}本人的身体；家人的健康状况，只有直接影响到{user_name}时（比如需要照顾家人、被传染）才作为背景一笔带过。'
+    '只讲家人身体、没有上述影响的材料标为 skipped。原文没有的药名、结果或因果不可补造。'
+)
 SOURCE_LINE = '[{id}]{star} {date} | {title} | {content}'
 EVENT_SPAN = '事件跨度：{start}{end}\n\n{content}'
 EXISTING_SUMMARY_BODY_CHARS = 800
@@ -62,7 +69,11 @@ def build_prompt(topic, cards, names, core, start, end, *, existing_summaries=()
     from .topic_summary_policy import event_date
     lines = [SOURCE_LINE.format(id=c['id'], star=' ⭐' if c['is_milestone'] else '',
         date=event_date(c, core).isoformat(), title=c['title'] or '无标题', content=c['content']) for c in cards]
-    style = HEALTH_STYLE.format(user_name=names['user']['name']) if topic['preset_key'] == 'health' else NARRATIVE_STYLE
+    user_name, assistant_name = names['user']['name'], names['assistant']['name']
+    health = topic['preset_key'] == 'health'
+    style = HEALTH_STYLE.format(user_name=user_name, assistant_name=assistant_name) if health else NARRATIVE_STYLE
+    date_detail = '时间只写到上旬、中旬、下旬，不写具体哪一天' if health else '只有日期确有意义时才写到日'
+    body_length = '250–320' if health else '80–350'
     previous = []
     for summary in existing_summaries:
         title = ' '.join((summary['title'] or '无标题').split())
@@ -71,6 +82,7 @@ def build_prompt(topic, cards, names, core, start, end, *, existing_summaries=()
             content = content[:EXISTING_SUMMARY_BODY_CHARS] + '...'
         previous.append(EXISTING_SUMMARY_LINE.format(title=title, content=content))
     background = EXISTING_SUMMARIES.format(summaries='\n'.join(previous)) if previous else ''
-    return PROMPT.format(user_name=names['user']['name'], assistant_name=names['assistant']['name'],
+    return PROMPT.format(user_name=user_name, assistant_name=assistant_name,
         topic_name=topic['name'], count=len(cards), window_start=start, window_end=end,
-        materials='\n'.join(lines), existing_summaries=background, style=style)
+        materials='\n'.join(lines), existing_summaries=background, style=style,
+        date_detail=date_detail, body_length=body_length)

@@ -100,9 +100,13 @@ class WindowTests(unittest.TestCase):
     def test_prompt_uses_space_names_health_style_and_possible_milestone(self):
         card=self.cards(['2026-10-01'])[0] | dict(title='合成健康记录',content='合成读者记录了症状。',is_milestone=True)
         text=build_prompt(dict(name='健康与身体',preset_key='health'),[card],dict(user=dict(name='合成读者'),assistant=dict(name='合成助手')),Settings(3),'2026-10','2026-10')
-        for phrase in ('合成读者','合成助手','病历式','可能有误','不是必须写入','⭐'):
+        for phrase in ('只写合成读者本人的身体','不写合成助手当时的判断、提醒、要求或制止',
+                       '简要病史','上旬、中旬、下旬','标为 skipped','250–320 字，这是硬限制',
+                       '可能有误','不是必须写入','⭐'):
             self.assertIn(phrase,text)
         self.assertNotIn('skipped_reason',text)
+        self.assertNotIn('80–350',text)
+        self.assertNotIn('只有日期确有意义时才写到日',text)
     def test_contract_requires_exact_coverage_and_no_reason_classification(self):
         valid=response(self.cards(['2026-10-01','2026-10-02']))
         self.assertEqual(validate_response(valid,[1,2]),valid)
@@ -119,6 +123,8 @@ class WindowTests(unittest.TestCase):
         args=(dict(name='兴趣爱好',preset_key='interests'),cards,
             dict(user=dict(name='合成读者'),assistant=dict(name='合成助手')),Settings(3),'2026-10','2026-10')
         text=build_prompt(*args,existing_summaries=[dict(title='旧的\n阶段总结',content='甲'*799+'\n乙'+'丙'*100)])
+        self.assertIn('80–350 字，这是硬限制',text)
+        self.assertIn('只有日期确有意义时才写到日',text)
         self.assertIn('该主题已有的总结（仅作避免重复的背景，不是本窗口来源）',text)
         self.assertIn('- 旧的 阶段总结：'+'甲'*799+' ...',text)
         self.assertNotIn('丙',text)
