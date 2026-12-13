@@ -48,7 +48,7 @@ class RoleTimeoutTests(unittest.TestCase):
             configured = WebSettings.from_env()
         for index, field in enumerate(expected, 1):
             self.assertEqual(getattr(configured, field), index + 0.5)
-        self.assertEqual(configured.recall_timeout_seconds, 20)
+        self.assertEqual(configured.recall_timeout_seconds, 25)
         self.assertEqual(configured.recall_models.timeout_seconds, 5)
 
     def test_import_concurrency_defaults_to_three_and_requires_a_positive_integer(self):

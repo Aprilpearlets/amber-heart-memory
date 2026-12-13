@@ -12,6 +12,7 @@ What changed in each version. To upgrade, see [Upgrading](README.en.md#upgrading
   - Which models work well is in the memory manual. The chat history page shows the sentence actually used to search for memories each round.
 - **Add a memory from chat**: tick a few rounds on the history page to have a memory card written for them right away, outside the daily limit.
 - **Export memories**: one-click export to Markdown (which can be imported back) or JSON.
+- **Jump to a date in chat history**: the calendar button at the top right of the history page picks a day and jumps straight to that day's chat, and you can keep scrolling either way from there.
 - **Topic summaries**
   - If recall hits only one card inside a summary, that original card is used; only when several are hit does the summary step in, with the two most relevant original cards attached. At most two summaries per round.
   - Fix: previously, if any topic had more than 30 cards in a month, no topic got summarized at all. Oversized months are now split by time into several summaries of at most 30 cards each. Summaries that never appeared because of this are filled in automatically after upgrading.

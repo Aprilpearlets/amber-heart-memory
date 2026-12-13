@@ -414,12 +414,16 @@ class Catalog:
         card["source"] = store.source_references([identifier]).get(identifier)
         return card
 
-    def conversations(self, space, before, size, *, now=None):
+    def conversations(self, space, before, size, *, after=None, at=None, day=None, now=None):
+        visible = "FROM memory_core.conversation_turns WHERE bot_id=%s AND history_state='current' AND content_deleted_at IS NULL"
+        empty = dict(items=[], total=0, has_more=False, next_before=None,
+                     has_newer=False, next_after=None, anchor=None, size=size)
         with connect(self.dsn) as c:
+            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             if not c.execute(
                 "SELECT to_regclass('memory_core.conversation_turns') AS value"
             ).fetchone()["value"]:
-                return dict(items=[], total=0, has_more=False, next_before=None, size=size)
+                return empty
             # total keeps counting every current turn (the overview uses it to
             # tell whether a chat app ever connected); the list hides turns
             # whose content was already removed by retention cleanup.
@@ -427,6 +431,37 @@ class Catalog:
                 "SELECT count(*) AS n FROM memory_core.conversation_turns WHERE bot_id=%s AND history_state='current'",
                 (space,),
             ).fetchone()["n"]
+            anchor = None
+            if day is not None:
+                # Match the calendar date shown in the history header. The
+                # timestamp prefix lets the existing retention index find the next day.
+                resolved = c.execute(
+                    "SELECT left(created_at,10) AS date " + visible +
+                    " AND created_at>=%s ORDER BY created_at LIMIT 1", (space, day + "T"),
+                ).fetchone()
+                if not resolved:
+                    return dict(empty, total=total)
+                resolved_day = resolved["date"]
+                anchor = c.execute(
+                    "SELECT position_id,left(created_at,10) AS date " + visible +
+                    " AND created_at>=%s AND created_at<%s ORDER BY position_id LIMIT 1",
+                    (space, resolved_day + "T", resolved_day + "U"),
+                ).fetchone()
+                at = anchor["position_id"]
+            elif at is not None:
+                anchor = c.execute(
+                    "SELECT position_id,left(created_at,10) AS date " + visible + " AND position_id=%s",
+                    (space, at),
+                ).fetchone()
+                if not anchor:
+                    return dict(empty, total=total)
+            forward = after is not None or at is not None
+            condition, params = "", [space]
+            for operator, cursor in (("<", before), (">", after), (">=", at)):
+                if cursor is not None:
+                    condition = f" AND position_id{operator}%s"
+                    params.append(cursor)
+                    break
             version = c.execute("SELECT version FROM memory_core.installation").fetchone()["version"]
             can_supplement = version >= SUPPLEMENT_VERSION and now is not None
             cutoff = supplement_cutoff(now, read_policy(c, space)['conversation_retention_days']) if can_supplement else None
@@ -437,14 +472,28 @@ class Catalog:
                      THEN jsonb_array_length(recall_snapshot->'cards') ELSE 0 END AS recall_count,
                 recall_snapshot ? 'sentinel' AS has_sentinel,
                 context_manifest->'summary_ids' AS summary_ids,context_manifest->'history_omitted' AS history_omitted,
-                """ + summary_field + """
-                FROM memory_core.conversation_turns
-                WHERE bot_id=%s AND history_state='current' AND content_deleted_at IS NULL
-                AND (%s::bigint IS NULL OR position_id<%s) ORDER BY position_id DESC LIMIT %s""",
-                (space, before, before, size + 1),
+                """ + summary_field + " " + visible + condition + " ORDER BY position_id " +
+                ("ASC" if forward else "DESC") + " LIMIT %s",
+                (*params, size + 1),
             ).fetchall()
-            has_more = len(turns) > size
+            has_more_in_direction = len(turns) > size
             turns = turns[:size]
+            if not forward:
+                turns.reverse()
+            if not turns:
+                return dict(empty, total=total)
+            next_before, next_after = turns[0]["position_id"], turns[-1]["position_id"]
+            has_more, has_newer = (False, has_more_in_direction) if forward else (has_more_in_direction, False)
+            if forward or before is not None:
+                operator = "<" if forward else ">"
+                other_side = c.execute(
+                    "SELECT EXISTS(SELECT 1 " + visible + f" AND position_id{operator}%s) AS present",
+                    (space, next_before if forward else next_after),
+                ).fetchone()["present"]
+                if forward:
+                    has_more = other_side
+                else:
+                    has_newer = other_side
             ids = [t["id"] for t in turns]
             summarized = set(summarized_turn_ids(c, space, ids=ids)) if ids and version >= SUMMARY_VERSION else set()
             image_field='image_descriptions' if version>=IMAGE_DESCRIPTION_VERSION else 'NULL::jsonb AS image_descriptions'
@@ -494,8 +543,8 @@ class Catalog:
             turn["messages"] = [m for m in messages if m["turn_id"] == turn["id"]]
             turn["requests"] = [r for r in requests if r["turn_id"] == turn["id"]]
             turn["tool_calls"] = tools_by_turn[turn["id"]]
-        next_before = turns[-1]["position_id"] if turns else None
-        return dict(items=list(reversed(turns)), total=total, has_more=has_more, next_before=next_before, size=size)
+        return dict(items=turns, total=total, has_more=has_more, next_before=next_before,
+                    has_newer=has_newer, next_after=next_after, anchor=anchor, size=size)
 
     def recall_health(self, space):
         """Recall steps that keep failing for a reason the user can fix.

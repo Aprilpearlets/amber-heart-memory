@@ -466,7 +466,10 @@ def conversation_scrollback(page):
 def conversation_delete(page):
     """Select and remove two real preview turns with the iPhone layout."""
     page.goto(ORIGIN + "/conversations")
-    toggle = page.get_by_role("button", name="删除", exact=True)
+    more = page.get_by_role("button", name="更多操作", exact=True)
+    expect(more).to_be_visible()
+    more.click()
+    toggle = page.locator(".conversation-menu").get_by_role("button", name="删除", exact=True)
     expect(toggle).to_be_visible()
     list_area = page.locator(".conversation-list")
     first = list_area.locator(".conversation-turn").filter(has_text="窗边的绿植该浇水了吗？")
@@ -490,6 +493,7 @@ def conversation_delete(page):
     expect(bar.get_by_role("button", name="删除 1 轮")).to_be_enabled()
     bar.get_by_role("button", name="取消", exact=True).click()
     expect(circles.first).not_to_be_visible()
+    more.click()
     toggle.click()
     one.click()
     two.click()

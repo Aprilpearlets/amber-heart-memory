@@ -350,9 +350,9 @@ dialog :is(.dialog-actions, .model-actions) button { min-height: 34px; padding: 
 #persona-text:focus, #sentinel-names:focus, #core-memory:focus { font-size: 16px; }
 .persona-import { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 8px; }
 .conversation-list { max-width: 760px; margin-inline: auto; }
-.conversation-more { min-height: 24px; line-height: 24px; margin: 0 auto 8px; text-align: center; }
-.conversation-more:empty { min-height: 0; margin-bottom: 0; }
-.conversation-more .quiet { margin-left: 6px; }
+.conversation-page-marker { min-height: 24px; line-height: 24px; margin: 0 auto 8px; text-align: center; }
+.conversation-page-marker:empty { min-height: 0; margin-bottom: 0; }
+.conversation-page-marker .quiet { margin-left: 6px; }
 .conversation-day { padding-top: 12px; }
 .conversation-day > h2 { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }
 .conversation-day > h2::before, .conversation-day > h2::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
@@ -367,11 +367,22 @@ dialog :is(.dialog-actions, .model-actions) button { min-height: 34px; padding: 
 button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .conversation-turn { display: grid; gap: 10px; padding: 14px 0; }
 [data-current-page="conversations"] .pagehead { position: sticky; top: var(--safe-top); z-index: 4; padding-bottom: 6px; background: var(--paper); }
+[data-current-page="conversations"] .pagehead::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--safe-top); background: var(--paper); pointer-events: none; }
 [data-current-page="conversations"] .conversation-list > .conversation-turn:first-child { padding-top: 6px; }
-.conversation-actions { display: flex; gap: 8px; margin-inline-start: auto; }
-.pill-button { min-height: 0; padding: 3px 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.pill-button.pill-accent { border-color: #c1767d; color: #984f58; }
-.pill-button:not(:disabled):hover { background: transparent; }
+.conversation-actions { display: flex; gap: 2px; margin-inline-start: auto; }
+.icon-button, .icon-button:not(:disabled):hover { display: grid; place-items: center; width: 36px; height: 36px; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--muted); }
+.icon-button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.conversation-menu-button svg circle { fill: currentColor; stroke: none; }
+.conversation-menu-wrap { position: relative; }
+.conversation-menu { position: absolute; z-index: 5; inset-inline-end: 0; inset-block-start: 100%; min-width: 94px; display: grid; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+.conversation-menu button { text-align: start; white-space: nowrap; padding-inline: 10px; }
+.conversation-latest, .conversation-latest:not(:disabled):hover { min-height: 0; padding: 0; border: 0; background: transparent; color: #984f58; font-size: inherit; }
+.conversation-date { position: relative; cursor: pointer; }
+.conversation-date:has(input:focus-visible) { outline: 2px solid var(--pink); outline-offset: 2px; }
+.conversation-date input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: pointer; }
+.conversation-date input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; cursor: pointer; }
+.conversation-jump-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; }
+.conversation-latest { flex: none; }
 #main.conversation-selecting { padding-bottom: 80px; }
 .conversation-selecting .conversation-turn { position: relative; padding-inline-start: 44px; }
 .conversation-select { display: none; }
@@ -393,8 +404,8 @@ button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding:
   border-top: 1px solid var(--line); background: var(--paper);
 }
 .conversation-delete-bar button { min-height: 40px; }
-.conversation-delete-confirm { padding: 6px 18px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: #984f58; }
-.conversation-delete-confirm.is-delete { color: var(--error); }
+.conversation-delete-confirm, .conversation-delete-confirm:not(:disabled):hover { padding-inline: 10px; border-color: transparent; background: transparent; color: #984f58; font-weight: 500; }
+.conversation-delete-confirm.is-delete, .conversation-delete-confirm.is-delete:not(:disabled):hover { color: var(--error); }
 .conversation-supplement-status { padding-block: 8px; overflow-wrap: anywhere; }
 .conversation-supplement-review:not([hidden]) { display: inline-flex; align-items: center; min-height: 44px; font-size: 13px; }
 #delete-conversations-dialog .actions { justify-content: flex-end; margin-top: 16px; }

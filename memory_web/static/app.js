@@ -612,8 +612,10 @@ function shell() {
     ? `<a class="back-arrow" href="${pageURL(parent)}" data-go="${parent}" aria-label="返回${title(parent)}">‹</a>`
     : "";
   const action = page === "conversations"
-    ? '<div class="conversation-actions"><button type="button" class="pill-button pill-accent conversation-supplement-toggle" hidden>补记</button><button type="button" class="pill-button conversation-delete-toggle" hidden>删除</button></div>' : "";
-  root.innerHTML = `<div class="shell" data-current-page="${page}"><header class="topbar"><a class="brand" href="${appPath("/overview")}">${brandHTML()}</a><nav aria-label="功能页"></nav></header><header class="pagehead"><p class="eyebrow">${esc(eyebrow)}</p><div class="heading-row">${back}<h1 id="page-title">${esc(heading)}</h1>${action}</div></header><main id="main" aria-labelledby="page-title"></main><footer>Amber Heart · 琥珀之心${state.fixed ? " · 当前使用固定假响应，仅供合成材料验收" : ""}</footer></div>`;
+    ? '<div class="conversation-actions"><label class="icon-button conversation-date" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><input type="date" aria-label="跳到日期"></label><div class="conversation-menu-wrap" hidden><button type="button" class="icon-button conversation-menu-button" aria-label="更多操作" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/></svg></button><div class="conversation-menu" hidden><button type="button" class="quiet conversation-supplement-toggle" hidden>补记</button><button type="button" class="danger conversation-delete-toggle" hidden>删除</button></div></div></div>' : "";
+  const jumpBar = page === "conversations"
+    ? '<div class="conversation-jump-bar" hidden><p class="meta conversation-jump-status" role="status"></p><button type="button" class="conversation-latest">回到最新</button></div>' : "";
+  root.innerHTML = `<div class="shell" data-current-page="${page}"><header class="topbar"><a class="brand" href="${appPath("/overview")}">${brandHTML()}</a><nav aria-label="功能页"></nav></header><header class="pagehead"><p class="eyebrow">${esc(eyebrow)}</p><div class="heading-row">${back}<h1 id="page-title">${esc(heading)}</h1>${action}</div>${jumpBar}</header><main id="main" aria-labelledby="page-title"></main><footer>Amber Heart · 琥珀之心${state.fixed ? " · 当前使用固定假响应，仅供合成材料验收" : ""}</footer></div>`;
   renderNavigation();
   wireGo($(".pagehead"));
   $(".brand").onclick = async (event) => {
@@ -1828,8 +1830,38 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   const recallStatus = {ok: "", empty: "未召回卡片", failed: "召回失败，本轮未注入记忆", timeout: "召回超时，本轮未注入记忆", degraded: "部分检索没完成，已用找到的记忆", skipped_image: "纯图片消息，跳过召回", expired: "原文已删除", not_run: "未记录召回"};
   const toggle = $(".conversation-delete-toggle");
   const supplementToggle = $(".conversation-supplement-toggle");
+  const dateAction = $(".conversation-date");
+  const dateInput = $("input", dateAction);
+  const jumpBar = $(".conversation-jump-bar");
+  const jumpStatus = $(".conversation-jump-status", jumpBar);
+  const latest = $(".conversation-latest", jumpBar);
+  const actionMenu = $(".conversation-menu-wrap");
+  const menuButton = $(".conversation-menu-button", actionMenu);
+  const menu = $(".conversation-menu", actionMenu);
+  // Close the 补记/删除 menu on any tap outside it; the listener only lives while the menu is open.
+  const closeOnOutside = (event) => { if (!actionMenu.contains(event.target)) closeMenu(); };
+  function closeMenu() {
+    menu.hidden = true;
+    menuButton.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", closeOnOutside);
+  }
+  menuButton.onclick = () => {
+    if (!menu.hidden) return closeMenu();
+    menu.hidden = false;
+    menuButton.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", closeOnOutside);
+  };
+  actionMenu.onkeydown = (event) => {
+    if (event.key !== "Escape" || menu.hidden) return;
+    event.preventDefault();
+    closeMenu();
+    menuButton.focus();
+  };
+  actionMenu.hidden = true;
   toggle.hidden = true;
   supplementToggle.hidden = true;
+  dateAction.hidden = true;
+  jumpBar.hidden = true;
   function tokenUsageHTML(requests) {
     const isCount = value => Number.isSafeInteger(value) && value >= 0;
     const usage = requests.map(request => request.usage);
@@ -1886,7 +1918,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     const active = ["pending", "generating"].includes(turn.generation_state);
     const select = `<button type="button" class="conversation-select" data-position="${turn.position_id}" data-turn-id="${turn.id}" data-can-delete="${!active}" data-can-supplement="${Boolean(turn.supplementable)}" aria-label="选择聊天轮次 ${turn.position_id}" aria-pressed="false"${active ? " disabled" : ""}></button>`;
     const turnStatus = turn.generation_state === "incomplete" && incompleteMessage ? "" : status[turn.generation_state];
-    return `<article class="conversation-turn" data-turn="${turn.id}" data-business-day="${esc(turn.business_date)}" data-summarized="${Boolean(turn.summarized)}">${select}${turn.history_omitted?.turns ? `<p class="conversation-state history-omitted">原话太长，这轮最早的 ${turn.history_omitted.turns} 轮没发给 TA（已提醒 TA 前面有省略）。写好摘要后会接上。</p>` : ""}${events.map(event => event.html).join("")}${turnStatus ? `<p class="conversation-state">${turnStatus}</p>` : ""}</article>`;
+    return `<article class="conversation-turn" data-turn="${turn.id}" data-position="${turn.position_id}" data-business-day="${esc(turn.business_date)}" data-summarized="${Boolean(turn.summarized)}">${select}${turn.history_omitted?.turns ? `<p class="conversation-state history-omitted">原话太长，这轮最早的 ${turn.history_omitted.turns} 轮没发给 TA（已提醒 TA 前面有省略）。写好摘要后会接上。</p>` : ""}${events.map(event => event.html).join("")}${turnStatus ? `<p class="conversation-state">${turnStatus}</p>` : ""}</article>`;
   }
   function daysHTML(items) {
     const days = new Map();
@@ -1933,13 +1965,25 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
       }
     }));
   }
-  const data = await read(url("/conversations"));
+  const historyPath = (params = {}) => {
+    const query = new URLSearchParams(params).toString();
+    return url(query ? `/conversations?${query}` : "/conversations");
+  };
+  const initialPosition = new URLSearchParams(location.search).get("at");
+  let data;
+  try {
+    data = await read(historyPath(initialPosition ? {at: initialPosition} : {}));
+  } catch (error) {
+    if (!initialPosition || error.status !== 404 || epoch !== state.epoch) throw error;
+    history.replaceState({}, "", pageURL("conversations"));
+    message(error.message);
+    data = await read(historyPath());
+  }
   if (epoch !== state.epoch) return;
-  const timeline = data.items.length ? daysHTML(data.items)
-    : '<p class="empty">还没有对话。连接聊天应用后，经过代理的对话会留在这里。</p>';
-  // Like a chat window: open at the newest turn, load older turns when the reader scrolls up.
-  main.innerHTML = `<p class="conversation-more meta" role="status"></p><div class="conversation-list">${timeline}</div><div class="conversation-delete-bar" role="group" aria-label="所选聊天轮次" hidden><span class="conversation-supplement-status meta" role="status" hidden></span><button type="button" class="conversation-delete-confirm is-delete" disabled>删除 0 轮</button><a class="conversation-supplement-review" href="${pageURL("review")}" hidden>去待审核</a><button type="button" class="quiet conversation-delete-cancel">取消</button></div>`;
-  const list = $(".conversation-list", main), more = $(".conversation-more", main);
+  main.innerHTML = `<p class="conversation-more conversation-page-marker meta" role="status"></p><div class="conversation-list"></div><p class="conversation-newer conversation-page-marker meta" role="status"></p><div class="conversation-delete-bar" role="group" aria-label="所选聊天轮次" hidden><span class="conversation-supplement-status meta" role="status" hidden></span><button type="button" class="conversation-delete-confirm is-delete" disabled>删除 0 轮</button><a class="conversation-supplement-review" href="${pageURL("review")}" hidden>去待审核</a><button type="button" class="quiet conversation-delete-cancel">取消</button></div>`;
+  const list = $(".conversation-list", main);
+  const markers = {before: $(".conversation-more", main), after: $(".conversation-newer", main)};
+  const pageHead = jumpBar.parentElement;
   function updateSummaryBoundaries() {
     $$(".conversation-summary-boundary", list).forEach(marker => marker.remove());
     let previous;
@@ -1954,7 +1998,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   let summaryState, summaryPoll, displayedAttempt, queuedRetryUntil = 0;
   const currentPage = () => epoch === state.epoch && list.isConnected;
   function renderSummaryState({keepBottom = false} = {}) {
-    const atBottom = keepBottom && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+    const atBottom = keepBottom && !anchor && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
     const attempt = summaryState?.attempt;
     const field = turnId => $(`.conversation-turn[data-turn="${turnId}"] .conversation-summary`, list);
     if (displayedAttempt?.turn_id && displayedAttempt.turn_id !== attempt?.turn_id) {
@@ -2021,8 +2065,6 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
       button.disabled = false;
     }
   });
-  renderSummaryState();
-  void refreshSummaryStatus();
   const bar = $(".conversation-delete-bar", main);
   const remove = $(".conversation-delete-confirm", bar);
   const cancel = $(".conversation-delete-cancel", bar);
@@ -2031,7 +2073,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   const selected = new Set();
   const supplementPath = url("/conversations/supplements");
   const supplementStorage = `amber-supplement:${state.space}`;
-  let mode, batch, outcome;
+  let mode, batch, outcome, anchor;
   const buttonId = button => Number(mode === "supplement" ? button.dataset.turnId : button.dataset.position);
   function saveBatch() {
     try {
@@ -2109,13 +2151,19 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     navigate("review");
   };
   const canSupplement = state.contract.conversation_supplements;
-  toggle.hidden = !data.items.length;
-  supplementToggle.hidden = !canSupplement || !data.items.length;
+  function updateActions() {
+    const hasTurns = Boolean($(".conversation-turn", list));
+    toggle.hidden = dateAction.hidden = Boolean(mode) || !hasTurns;
+    supplementToggle.hidden = toggle.hidden || !canSupplement;
+    actionMenu.hidden = toggle.hidden;
+    if (actionMenu.hidden) closeMenu();
+    jumpBar.hidden = Boolean(mode) || !anchor;
+  }
   function enterMode(nextMode) {
+    closeMenu();
     keepView();
     mode = nextMode;
-    toggle.hidden = true;
-    supplementToggle.hidden = true;
+    updateActions();
     main.classList.add("conversation-selecting");
     remove.classList.toggle("is-delete", mode === "delete");
     bar.hidden = false;
@@ -2124,7 +2172,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   }
   toggle.onclick = () => enterMode("delete");
   supplementToggle.onclick = () => enterMode("supplement");
-  cancel.onclick = () => {
+  function leaveMode({focus = true} = {}) {
     const previous = mode;
     mode = null;
     batch = null;
@@ -2135,21 +2183,10 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     updateCount();
     bar.hidden = true;
     main.classList.remove("conversation-selecting");
-    toggle.hidden = !data.items.length;
-    supplementToggle.hidden = !canSupplement || !data.items.length;
-    (previous === "supplement" ? supplementToggle : toggle).focus({preventScroll: true});
-  };
-  if (canSupplement) {
-    try { batch = JSON.parse(sessionStorage.getItem(supplementStorage)); } catch { /* No previous request. */ }
-    if (batch) {
-      batch.turn_ids.forEach(id => selected.add(id));
-      outcome = {status: "running"};
-      enterMode("supplement");
-      void pollSupplement();
-    } else if (openSupplement) {
-      enterMode("supplement");
-    }
+    updateActions();
+    if (focus && previous) menuButton.focus({preventScroll: true});
   }
+  cancel.onclick = () => leaveMode();
   list.addEventListener("click", (event) => {
     if (bar.hidden) return;
     // While selecting, tapping anywhere on a round toggles it, except its own links and expanders.
@@ -2185,7 +2222,14 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
         const result = await api(url("/conversations/delete"), {method: "POST", body: {position_ids: positions}});
         if (dialog.isConnected) close();
         if (epoch !== state.epoch || !main.isConnected) return;
-        await navigate("conversations", false);
+        if (anchor) {
+          const visible = $$(".conversation-turn", list).find(turn => turn.getBoundingClientRect().bottom > pageHead.getBoundingClientRect().bottom);
+          const day = visible ? $("h2 time", visible.closest(".conversation-day")).dateTime : anchor.date;
+          leaveMode({focus: false});
+          await moveTimeline({date: day}, {fallbackLatest: true});
+        } else {
+          await navigate("conversations", false);
+        }
         message(`已删除 ${result.deleted} 轮聊天`);
       } catch (error) {
         if (dialog.isConnected) $(".error", dialog).textContent = error.message;
@@ -2195,47 +2239,166 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     };
     dialog.showModal();
   };
-  wireRecall(list);
-  window.scrollTo(0, document.documentElement.scrollHeight);
-  let before = data.has_more ? data.next_before : null, loading = false;
-  if (before === null) return more.remove();
-  const observer = new IntersectionObserver(async (entries) => {
-    if (epoch !== state.epoch || !main.isConnected) return observer.disconnect();
-    if (!entries.some((entry) => entry.isIntersecting) || loading) return;
-    loading = true;
-    more.textContent = "正在读取更早的对话…";
-    try {
-      const older = await api(url(`/conversations?before=${before}`));
-      if (epoch !== state.epoch || !main.isConnected) return observer.disconnect();
-      const batch = document.createElement("template");
-      batch.innerHTML = daysHTML(older.items);
-      wireRecall(batch.content);
-      // Keep the turn being read in place after older turns grow above it.
-      const anchor = $(".conversation-turn", list), anchorTop = anchor.getBoundingClientRect().top;
-      const first = $(".conversation-day", list), last = batch.content.lastElementChild;
-      if (first && last && $("h2 time", first).getAttribute("datetime") === $("h2 time", last).getAttribute("datetime")) {
-        $("h2", first).after(...[...last.children].slice(1));
-        last.remove();
-      }
-      list.prepend(batch.content);
-      if (mode) updateChecks();
-      renderSummaryState();
-      before = older.has_more ? older.next_before : null;
-      more.textContent = "";
-      observer.unobserve(more);
-      if (before === null) more.remove();
-      window.scrollBy(0, anchor.getBoundingClientRect().top - anchorTop);
-      if (before !== null) observer.observe(more);
-    } catch (error) {
-      if (!more.isConnected) return;
-      observer.unobserve(more);
-      more.innerHTML = `<span class="error">${esc(error.message)}</span> <button type="button" class="quiet">重试</button>`;
-      $("button", more).onclick = () => observer.observe(more);
-    } finally {
-      loading = false;
+  const cursors = {before: null, after: null};
+  const paging = new Set();
+  let timelineRevision = 0, moving = false;
+  const observer = new IntersectionObserver((entries) => {
+    if (!currentPage()) return observer.disconnect();
+    for (const entry of entries) {
+      if (entry.isIntersecting) void pageIn(entry.target === markers.before ? "before" : "after");
     }
-  }, {rootMargin: "600px 0px 0px 0px"});
-  observer.observe(more);
+  }, {rootMargin: "420px 0px"});
+
+  function setCursor(direction, value) {
+    const marker = markers[direction];
+    observer.unobserve(marker);
+    cursors[direction] = value;
+    marker.textContent = "";
+    if (value == null) {
+      marker.remove();
+    } else {
+      if (!marker.isConnected) list[direction](marker);
+      observer.observe(marker);
+    }
+  }
+
+  function attachPage(items, direction) {
+    const older = direction === "before";
+    const batch = document.createElement("template");
+    batch.innerHTML = daysHTML(items);
+    wireRecall(batch.content);
+    const incoming = older ? batch.content.lastElementChild : batch.content.firstElementChild;
+    const neighbor = older ? list.firstElementChild : list.lastElementChild;
+    if (incoming && neighbor && $("h2 time", incoming).dateTime === $("h2 time", neighbor).dateTime) {
+      const turns = [...incoming.children].slice(1);
+      if (older) $("h2", neighbor).after(...turns);
+      else neighbor.append(...turns);
+      incoming.remove();
+    }
+    if (older) list.prepend(batch.content);
+    else list.append(batch.content);
+    if (mode) updateChecks();
+    renderSummaryState();
+  }
+
+  function preserveScroll(direction, update) {
+    // Loading text and prepended turns can both move the reader's current line.
+    const held = direction === "before" ? $(".conversation-turn", list) : null;
+    const top = held?.getBoundingClientRect().top;
+    update();
+    if (held) window.scrollBy(0, held.getBoundingClientRect().top - top);
+  }
+
+  async function pageIn(direction) {
+    const cursor = cursors[direction];
+    if (moving || cursor == null || paging.has(direction)) return;
+    const revision = timelineRevision;
+    const current = () => currentPage() && revision === timelineRevision;
+    const marker = markers[direction];
+    paging.add(direction);
+    observer.unobserve(marker);
+    preserveScroll(direction, () => {
+      marker.textContent = direction === "before" ? "正在读取更早的对话…" : "正在读取更新的对话…";
+    });
+    try {
+      const page = await api(historyPath({[direction]: cursor}), {notifyAuth: current});
+      if (!current()) return;
+      const next = direction === "before" ? page.has_more && page.next_before : page.has_newer && page.next_after;
+      preserveScroll(direction, () => {
+        attachPage(page.items, direction);
+        setCursor(direction, next || null);
+      });
+    } catch (error) {
+      if (!current()) return;
+      marker.innerHTML = `<span class="error">${esc(error.message)}</span> <button type="button" class="quiet">重试</button>`;
+      $("button", marker).onclick = () => pageIn(direction);
+    } finally {
+      if (revision === timelineRevision) paging.delete(direction);
+    }
+  }
+
+  function renderTimeline(page, chosenDate) {
+    anchor = page.anchor;
+    list.innerHTML = page.items.length ? daysHTML(page.items)
+      : '<p class="empty">还没有对话。连接聊天应用后，经过代理的对话会留在这里。</p>';
+    wireRecall(list);
+    if (mode) updateChecks();
+    renderSummaryState();
+    if (anchor) {
+      const actualDate = chineseDate(anchor.date);
+      jumpStatus.textContent = chosenDate && anchor.date !== chosenDate
+        ? `这天没有聊天，已跳到 ${actualDate}。` : actualDate;
+    }
+    updateActions();
+    setCursor("before", page.has_more ? page.next_before : null);
+    setCursor("after", page.has_newer ? page.next_after : null);
+    if (anchor) {
+      const turn = $(`.conversation-turn[data-position="${anchor.position_id}"]`, list);
+      if (turn) {
+        const target = chosenDate ? turn.closest(".conversation-day") : turn;
+        const stickyBottom = pageHead.offsetHeight + parseFloat(getComputedStyle(pageHead).top);
+        window.scrollBy(0, target.getBoundingClientRect().top - stickyBottom);
+      }
+    } else {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    }
+  }
+
+  // Date lookup and an exact position use the same window and anchor rendering.
+  async function moveTimeline(params = {}, {fallbackLatest = false} = {}) {
+    if (!currentPage()) return;
+    keepView();
+    const revision = ++timelineRevision;
+    const current = () => currentPage() && revision === timelineRevision;
+    moving = true;
+    observer.disconnect();
+    paging.clear();
+    toggle.disabled = supplementToggle.disabled = true;
+    try {
+      let page = await api(historyPath(params), {notifyAuth: current});
+      if (!current()) return;
+      if (params.date && !page.anchor) {
+        if (!fallbackLatest) {
+          message("这一天及之后没有聊天记录。");
+          return;
+        }
+        page = await api(historyPath(), {notifyAuth: current});
+        if (!current()) return;
+      }
+      renderTimeline(page, params.date);
+      const target = page.anchor ? `?at=${page.anchor.position_id}` : "";
+      history.replaceState({}, "", pageURL("conversations") + target);
+    } catch (error) {
+      if (current()) message(error.message);
+    } finally {
+      if (current()) {
+        moving = false;
+        toggle.disabled = supplementToggle.disabled = false;
+        for (const direction of Object.keys(markers)) setCursor(direction, cursors[direction]);
+      }
+    }
+  }
+
+  dateAction.onpointerdown = dateInput.onfocus = keepView;
+  dateInput.onchange = () => {
+    const date = dateInput.value;
+    dateInput.value = "";
+    if (date && !mode) void moveTimeline({date});
+  };
+  latest.onclick = () => moveTimeline();
+  renderTimeline(data);
+  void refreshSummaryStatus();
+  if (canSupplement) {
+    try { batch = JSON.parse(sessionStorage.getItem(supplementStorage)); } catch { /* No previous request. */ }
+    if (batch) {
+      batch.turn_ids.forEach(id => selected.add(id));
+      outcome = {status: "running"};
+      enterMode("supplement");
+      void pollSupplement();
+    } else if (openSupplement) {
+      enterMode("supplement");
+    }
+  }
 }
 
 async function settingsPage(main, initialize, epoch, read) {

@@ -1,5 +1,6 @@
 from copy import deepcopy
 from dataclasses import replace
+from datetime import datetime
 import json
 from pathlib import Path
 import tempfile
@@ -669,6 +670,56 @@ class HostedProxyTests(DatabaseTestCase):
         older = self.http.get(f"/api/spaces/one/conversations?size=2&before={newest['next_before']}").json()
         self.assertEqual(texts(older), ["第二轮"])
         self.assertFalse(older["has_more"])
+
+    def test_conversation_date_and_position_open_the_same_bidirectional_window(self):
+        def add(store, stamp, text):
+            now = datetime.fromisoformat(stamp + "+08:00")
+            body = dict(model="synthetic-model", messages=[dict(role="user", content=text)])
+            turn = store.begin(body, {"operation": "new"}, now=now)
+            store.finish(turn, content=f"回复{text}", finish_reason="stop", now=now)
+            return turn["turn_id"]
+
+        first = add(self.store, "2026-08-01T21:00:00", "前一天")
+        deleted = add(self.store, "2026-08-04T01:00:00", "已删除的开头")
+        early = add(self.store, "2026-08-04T02:00:00", "凌晨第一轮")
+        later = add(self.store, "2026-08-04T15:00:00", "下午第二轮")
+        newest = add(self.store, "2026-08-09T18:00:00", "最新的一轮")
+        other = add(ConversationStore(self.app, "two"), "2026-08-03T15:00:00", "别的空间")
+        self.store.delete_positions([deleted], now=datetime.fromisoformat("2026-08-10T00:00:00+08:00"))
+        listing = "/api/spaces/one/conversations"
+        self.assertEqual(self.http.get(listing, params={"date": "2026-08-03"}).status_code, 401)
+        self.login()
+
+        def page(**params):
+            response = self.http.get(listing, params=params)
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        def positions(result):
+            return [turn["position_id"] for turn in result["items"]]
+
+        middle = page(date="2026-08-03", size=2)
+        self.assertEqual(middle["anchor"], {"position_id": early, "date": "2026-08-04"})
+        self.assertEqual(positions(middle), [early, later])
+        self.assertEqual(middle["items"][0]["business_date"], "2026-08-03")
+        self.assertEqual(middle["items"][0]["messages"][0]["display_text"], "凌晨第一轮")
+        self.assertEqual(page(date="2026-08-04", size=2), middle)
+        self.assertEqual(page(at=early, size=2), middle)
+        self.assertTrue(middle["has_newer"] and middle["has_more"])
+        older = page(before=middle["next_before"], size=1)
+        newer = page(after=middle["next_after"], size=1)
+        self.assertEqual(positions(older), [first])
+        self.assertEqual(positions(newer), [newest])
+        self.assertEqual((older["has_more"], older["has_newer"]), (False, True))
+        self.assertEqual((newer["has_more"], newer["has_newer"]), (True, False))
+        self.assertEqual(positions(page(after=first, size=1)), [early])
+        self.assertTrue(page(after=first, size=1)["has_newer"])
+        self.assertIsNone(page(date="2026-08-10")["anchor"])
+        self.assertEqual(page(after=newest)["items"], [])
+        for params in ({"at": deleted}, {"at": other}):
+            self.assertEqual(self.http.get(listing, params=params).status_code, 404)
+        for params in ({"date": "2026-02-30"}, {"before": early, "after": later}, {"at": 2**63}):
+            self.assertEqual(self.http.get(listing, params=params).status_code, 422)
 
     def test_client_history_after_deleting_middle_latest_and_regenerating(self):
         prefix = []

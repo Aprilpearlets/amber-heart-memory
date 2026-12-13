@@ -207,7 +207,7 @@ class RetryTopicSummaries(Body):
 PositiveID = Annotated[int, Field(gt=0)]
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=100)]
-Before = Annotated[int | None, Query(ge=1)]
+ConversationPosition = Annotated[int | None, Query(ge=1, lt=2**63)]
 
 
 def create_app(
@@ -643,9 +643,23 @@ def create_app(
         return catalog.configuration(space)
 
     @app.get("/api/spaces/{space}/conversations")
-    def conversations(space: str, before: Before = None, size: Size = 20):
+    def conversations(
+        space: str, before: ConversationPosition = None, size: Size = 20,
+        after: ConversationPosition = None, at: ConversationPosition = None,
+        day: Annotated[str | None, Query(alias="date")] = None,
+    ):
         require_space(space)
-        return catalog.conversations(space, before, size, now=daily.clock())
+        if sum(value is not None for value in (before, after, at, day)) > 1:
+            raise HTTPException(422, "请选择一种聊天记录定位方式")
+        if day is not None:
+            try:
+                iso_date(day)
+            except ContractError:
+                raise HTTPException(422, "日期无效，请重新选择") from None
+        result = catalog.conversations(space, before, size, after=after, at=at, day=day, now=daily.clock())
+        if at is not None and result["anchor"] is None:
+            raise HTTPException(404, "这轮聊天已不在记录中")
+        return result
 
     @app.post("/api/spaces/{space}/conversations/supplements")
     async def start_supplement(space: str, body: SupplementConversations):
