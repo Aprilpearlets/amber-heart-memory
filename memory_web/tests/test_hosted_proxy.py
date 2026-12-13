@@ -342,18 +342,21 @@ class HostedProxyTests(DatabaseTestCase):
                 )
 
     def test_recalled_topic_summary_includes_its_public_source_tool_id(self):
-        child = self.cards()[0]
+        children = self.cards(2)
         parent = self.store.write_card(
             "合成主题总结正文", [1, 0, 0], title="合成主题总结", item_kind="topic_summary"
         )
         with connect(self.app) as c:
-            c.execute("UPDATE memory_core.memory_items SET parent_reflection_id=%s WHERE id=%s",
-                      (parent, child))
+            c.execute("UPDATE memory_core.memory_items SET parent_reflection_id=%s WHERE id=ANY(%s)",
+                      (parent, children))
         response = self.chat("植物")
         self.assertEqual(response.status_code, 200, response.text)
         context = self.fake.requests[-1]["body"]["messages"][-3]["content"]
-        self.assertIn(f'合成主题总结正文\n（这是主题总结 M-{parent}；想看来源记忆，可调用 memory：'
+        self.assertIn("合成主题总结正文\n附带来源", context)
+        self.assertIn(f'（这是主题总结 M-{parent}；想看来源记忆，可调用 memory：'
                       f'{{"action":"get_sources","memory_id":"M-{parent}"}}）', context)
+        for index, child in enumerate(children):
+            self.assertIn(f"来源 M-{child}｜合成记忆{index}｜日期：未注明\n合成记忆正文{index}", context)
         self.assertIn("没用上就写 <used>无</used>", context)
 
     def test_recall_degrades_each_stage_and_total_timeout(self):
