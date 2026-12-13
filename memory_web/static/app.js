@@ -1832,6 +1832,9 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   const supplementToggle = $(".conversation-supplement-toggle");
   const dateAction = $(".conversation-date");
   const dateInput = $("input", dateAction);
+  // On iPhone each tap updates the value. Dismissing the native calendar blurs the field.
+  const commitDateOnBlur = /iPhone|iPod/.test(navigator.userAgent);
+  const pickingDate = () => commitDateOnBlur && document.activeElement === dateInput;
   const jumpBar = $(".conversation-jump-bar");
   const jumpStatus = $(".conversation-jump-status", jumpBar);
   const actionMenu = $(".conversation-menu-wrap");
@@ -2004,7 +2007,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   let dateRequest = 0, displayedDateRequest = 0, refreshingDates = false;
   function updateDateRange(range, request) {
     // A background refresh can finish after a newer page request.
-    if (request < displayedDateRequest) return;
+    if (request < displayedDateRequest || pickingDate()) return;
     displayedDateRequest = request;
     if (range) {
       dateInput.min = range.min;
@@ -2021,7 +2024,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     return page;
   }
   async function refreshDates() {
-    if (!currentPage() || document.hidden || refreshingDates) return;
+    if (!currentPage() || document.hidden || refreshingDates || pickingDate()) return;
     refreshingDates = true;
     try {
       await readHistory({dates_only: true}, currentPage, () => false);
@@ -2193,14 +2196,17 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     if (actionMenu.hidden) closeMenu();
     jumpBar.hidden = Boolean(mode) || !anchor;
   }
-  function preserveSelectionScroll(changeMode) {
-    const atLatestBottom = cursors.after == null && distanceFromBottom() <= 2;
+  function firstVisibleTurn() {
     const headerBottom = pageHead.getBoundingClientRect().bottom;
-    const turn = atLatestBottom ? null : $$(".conversation-turn", list).find(item => {
+    return $$(".conversation-turn", list).find(item => {
       const {top, bottom} = item.getBoundingClientRect();
       return bottom > headerBottom + 1 && top < window.innerHeight;
     });
-    const offset = turn ? turn.getBoundingClientRect().top - headerBottom : 0;
+  }
+  function preserveSelectionScroll(changeMode) {
+    const atLatestBottom = cursors.after == null && distanceFromBottom() <= 2;
+    const turn = atLatestBottom ? null : firstVisibleTurn();
+    const offset = turn ? turn.getBoundingClientRect().top - pageHead.getBoundingClientRect().bottom : 0;
     changeMode();
     if (atLatestBottom) {
       window.scrollTo(0, document.documentElement.scrollHeight);
@@ -2281,7 +2287,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
         if (dialog.isConnected) close();
         if (epoch !== state.epoch || !main.isConnected) return;
         if (anchor) {
-          const visible = $$(".conversation-turn", list).find(turn => turn.getBoundingClientRect().bottom > pageHead.getBoundingClientRect().bottom);
+          const visible = firstVisibleTurn();
           const day = visible ? $("h2 time", visible.closest(".conversation-day")).dateTime : anchor.date;
           leaveMode({focus: false});
           await moveTimeline({date: day}, {fallbackLatest: true});
@@ -2360,12 +2366,14 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     renderSummaryState();
   }
 
-  function preserveScroll(direction, update) {
-    // Loading text and prepended turns can both move the reader's current line.
-    const held = direction === "before" ? $(".conversation-turn", list) : null;
+  function preserveScroll(update) {
+    // Measure immediately around the DOM change, even if the reader scrolled during the request.
+    const held = firstVisibleTurn();
     const top = held?.getBoundingClientRect().top;
     update();
-    if (held) window.scrollBy(0, held.getBoundingClientRect().top - top);
+    if (!held) return;
+    const shift = held.getBoundingClientRect().top - top;
+    if (shift) window.scrollBy(0, shift);
   }
 
   async function pageIn(direction) {
@@ -2376,21 +2384,23 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     const marker = markers[direction];
     paging.add(direction);
     observer.unobserve(marker);
-    preserveScroll(direction, () => {
+    preserveScroll(() => {
       marker.textContent = direction === "before" ? "正在读取更早的对话…" : "正在读取更新的对话…";
     });
     try {
       const page = await readHistory({[direction]: cursor}, current);
       if (!current()) return;
       const next = direction === "before" ? page.has_more && page.next_before : page.has_newer && page.next_after;
-      preserveScroll(direction, () => {
+      preserveScroll(() => {
         attachPage(page.items, direction);
         setCursor(direction, next || null);
       });
       updateLatest();
     } catch (error) {
       if (!current()) return;
-      marker.innerHTML = `<span class="error">${esc(error.message)}</span> <button type="button" class="quiet">重试</button>`;
+      preserveScroll(() => {
+        marker.innerHTML = `<span class="error">${esc(error.message)}</span> <button type="button" class="quiet">重试</button>`;
+      });
       $("button", marker).onclick = () => pageIn(direction);
     } finally {
       if (revision === timelineRevision) paging.delete(direction);
@@ -2417,7 +2427,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
       if (turn) {
         const target = chosenDate ? turn.closest(".conversation-day") : turn;
         const stickyBottom = pageHead.offsetHeight + parseFloat(getComputedStyle(pageHead).top);
-        window.scrollBy(0, target.getBoundingClientRect().top - stickyBottom);
+        window.scrollTo(0, window.scrollY + target.getBoundingClientRect().top - stickyBottom);
       }
     } else {
       window.scrollTo(0, document.documentElement.scrollHeight);
@@ -2446,6 +2456,23 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
         page = await readHistory({}, current);
         if (!current()) return;
       }
+      // A date window starts at its anchor, so the top marker would immediately load
+      // the previous page. Include it before the first paint and position only once.
+      if (params.date && page.anchor && page.has_more) {
+        // If preloading fails, the original marker can retry the older page.
+        const older = await readHistory({before: page.next_before}, current).catch(() => null);
+        if (!current()) return;
+        if (older) {
+          page = {
+            ...page,
+            items: [...older.items, ...page.items],
+            has_more: older.has_more,
+            next_before: older.next_before,
+          };
+        }
+      }
+      // The user may already have reopened the picker while this request was in flight.
+      if (pickingDate()) return;
       renderTimeline(page, params.date);
       const target = page.anchor ? `?at=${page.anchor.position_id}` : "";
       history.replaceState({}, "", pageURL("conversations") + target);
@@ -2461,12 +2488,14 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   }
 
   dateAction.onpointerdown = dateInput.onfocus = keepView;
-  dateInput.onchange = () => {
+  function commitDate() {
     const date = dateInput.value;
     const valid = dateInput.validity.valid;
     dateInput.value = "";
     if (date && valid && !mode) void moveTimeline({date});
-  };
+  }
+  if (commitDateOnBlur) dateInput.onblur = commitDate;
+  else dateInput.onchange = commitDate;
   latest.onclick = () => {
     if (!currentPage() || mode || moving) return;
     if (cursors.after != null) return moveTimeline();

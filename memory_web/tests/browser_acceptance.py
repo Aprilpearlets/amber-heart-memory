@@ -403,6 +403,10 @@ def conversation_scrollback(page):
     def fulfil(route):
         requested.append(route.request.url)
         query = parse_qs(urlsplit(route.request.url).query)
+        date_range = {"min": "2026-11-13", "max": "2026-11-16"}
+        if "dates_only" in query:
+            route.fulfill(json={"date_range": date_range})
+            return
         anchor, has_newer = None, False
         if query.get("date") == ["2026-11-15"]:
             items, more = newest[3:], True
@@ -419,7 +423,7 @@ def conversation_scrollback(page):
             more = True
         else:
             items, more = newest, True
-        route.fulfill(json=dict(items=items, total=25, has_more=more, size=20, anchor=anchor,
+        route.fulfill(json=dict(items=items, total=25, has_more=more, size=20, anchor=anchor, date_range=date_range,
                                 next_before=items[0]["position_id"], has_newer=has_newer,
                                 next_after=items[-1]["position_id"]))
 
@@ -451,6 +455,16 @@ def conversation_scrollback(page):
     expect(page.locator(".pagination")).to_have_count(0)
     page.wait_for_function(at_bottom)
     expect(back_to_latest).to_be_hidden()
+    date_input = page.locator(".conversation-date input")
+    expect(date_input).to_have_attribute("min", "2026-11-13")
+    expect(date_input).to_have_attribute("max", "2026-11-16")
+    assert date_input.evaluate("""input => {
+        const box = input.getBoundingClientRect();
+        const icon = input.parentElement.getBoundingClientRect();
+        return box.width === 36 && box.height === 36 && box.left === icon.left && box.right === icon.right
+            && document.documentElement.scrollWidth <= document.documentElement.clientWidth && scrollX === 0;
+    }""")
+    expect(date_input).to_have_css("font-size", "16px")
     expect(page.locator(".conversation-summary:visible")).to_have_count(2)
     expect(page.locator('[data-turn="29"] .assistant .conversation-summary')).to_have_text("摘要：4/6 条")
     latest = page.locator('[data-turn="30"] .assistant')
@@ -507,11 +521,22 @@ def conversation_scrollback(page):
         cancel_selection.click()
         page.wait_for_function(at_bottom)
 
-    date_input = page.locator(".conversation-date input")
     jump_status = page.locator(".conversation-jump-status")
     latest_reads = sum(not urlsplit(url).query for url in requested)
+    date_input.focus()
+    expect(date_input).to_have_css("font-size", "16px")
+    # Simulate successive changes from the iPhone popover before its dismissal.
+    date_input.fill("2026-11-13")
+    expect(date_input).to_have_value("2026-11-13")
     date_input.fill("2026-11-15")
+    expect(date_input).to_have_value("2026-11-15")
+    expect(page).to_have_url(ORIGIN + "/conversations")
+    assert not any("date=" in url for url in requested)
+    date_input.blur()
     expect(page).to_have_url(ORIGIN + "/conversations?at=14")
+    expect(date_input).to_have_value("")
+    assert [parse_qs(urlsplit(url).query)["date"] for url in requested if "date=" in url] == [["2026-11-15"]]
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth && scrollX === 0")
     expect(jump_status).to_have_text("这天没有聊天，已跳到 2026年11月16日。")
     expect(page.locator(".conversation-turn")).to_have_count(25)
     visible_turn = """() => {
@@ -540,7 +565,9 @@ def conversation_scrollback(page):
     expect(back_to_latest).to_be_hidden()
     assert sum(not urlsplit(url).query for url in requested) == latest_reads
 
+    date_input.focus()
     date_input.fill("2026-11-13")
+    date_input.blur()
     expect(page).to_have_url(ORIGIN + "/conversations?at=6")
     expect(page.locator('[data-turn="30"]')).to_have_count(0)
     with page.expect_response(lambda response: urlsplit(response.url).path.endswith("/sample/conversations")
@@ -1462,6 +1489,7 @@ def main():
         browser = playwright.webkit.launch(headless=True)
         context = browser.new_context(
             viewport={"width": 390, "height": 844},
+            user_agent=playwright.devices["iPhone 13"]["user_agent"],
             device_scale_factor=1,
             is_mobile=True,
             has_touch=True,
