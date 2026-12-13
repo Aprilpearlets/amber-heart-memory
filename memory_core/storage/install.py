@@ -18,6 +18,7 @@ from .db import connect
 from .schema import (
     CORE_MEMORY_VERSION,
     DRAFT_POLICY_ALIGNMENT_VERSION,
+    INDEPENDENT_RETENTION_VERSION,
     LATEST_VERSION,
     MIGRATION_FILES,
     SUPPORTED_VERSIONS,
@@ -180,6 +181,8 @@ def _grants(connection, application_role, version):
         statements.append("GRANT SELECT, INSERT, UPDATE, DELETE ON memory_core.moment_bookmarks TO {}")
     if version >= 22:
         statements.append("GRANT SELECT, INSERT, UPDATE ON memory_core.import_jobs, memory_core.import_items TO {}")
+    if version >= INDEPENDENT_RETENTION_VERSION:
+        statements.append("GRANT DELETE ON memory_core.conversation_diaries TO {}")
     for statement in statements:
         connection.execute(sql.SQL(statement).format(app))
 

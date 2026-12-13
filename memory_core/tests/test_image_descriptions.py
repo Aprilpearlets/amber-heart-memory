@@ -91,6 +91,7 @@ class ImageStoreTests(DatabaseTestCase):
             assistant=c.execute("SELECT id FROM memory_core.conversation_messages WHERE turn_id=%s AND role='assistant'",(record['turn_id'],)).fetchone()['id']
         self.assertFalse(self.images.publish(assistant,[result()],now=NOW))
     def test_expiration_erases_captions_and_rejects_late_write(self):
+        SpaceConfiguration(self.owner).set_retention('one',expected_revision=1, conversation_retention_days=30)
         record,source,_=self.begin(1);mid=source['message_id']
         self.images.publish(mid,[result()],now=NOW)
         self.store.expire(now=NOW+timedelta(days=30))
@@ -98,6 +99,7 @@ class ImageStoreTests(DatabaseTestCase):
         self.assertIsNone(row['image_descriptions']);self.assertIsNone(row['content_parts']);self.assertIsNotNone(row['content_deleted_at'])
         self.assertFalse(self.images.publish(mid,[result('迟到。')],now=NOW+timedelta(days=30)))
     def test_expired_but_not_cleaned_source_is_not_captioned(self):
+        SpaceConfiguration(self.owner).set_retention('one',expected_revision=1, conversation_retention_days=30)
         record,source,_=self.begin(1)
         self.assertIsNone(self.images.source(record,now=NOW+timedelta(days=30)))
         self.assertFalse(self.images.publish(source['message_id'],[result()],now=NOW+timedelta(days=30)))

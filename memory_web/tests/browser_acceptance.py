@@ -633,7 +633,7 @@ def hosted_pages(page, capture):
     expect(library.locator(".summary-entry details")).to_have_count(0)
     expect(library.locator(".summary-entry .summary-when").first).to_have_text(re.compile(r"^\d{2}:\d{2}–\d{2}:\d{2}$"))
     expect(library.locator(".summary-text").first).to_contain_text("合成二次摘要")
-    expect(library.locator(".summary-retention")).to_have_text("只保留最近 30 天，更早的日子可以看日记。")
+    expect(library.locator(".summary-retention")).to_have_text("及时摘要永久保留。")
     capture("summaries-iphone-webkit.png")
     edit_instant_summary(page)
     page.get_by_role('link', name='设置', exact=True).click()

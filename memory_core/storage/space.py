@@ -10,11 +10,13 @@ import psycopg
 
 from .db import connect
 from .schema import (
-    ACQUAINTANCE_DATE_VERSION, CONVERSATION_VERSION, DRAFT_VERSION, GRAPH_VERSION,
+    ACQUAINTANCE_DATE_VERSION, CONVERSATION_VERSION, DRAFT_VERSION, GRAPH_VERSION, INDEPENDENT_RETENTION_VERSION,
     SUPPORTED_VERSIONS, TOPIC_DETAILS_VERSION, TOPIC_PRESET_VERSION, TOPIC_SUMMARY_VERSION,
 )
 
 _UNSET = object()
+RETENTION_FIELDS = ("conversation_retention_days", "summary_retention_days", "diary_retention_days")
+RETENTION_OPTIONS = (30, 90, 365, None)
 
 
 class RevisionConflict(ValueError):
@@ -291,6 +293,34 @@ class SpaceConfiguration:
                 updated_at=memory_core.format_timestamp(CURRENT_TIMESTAMP) WHERE bot_id=%s''', (enabled,space_id))
             self._align_unfinished_revisions(connection, space_id, version, expected_revision + 1)
             return read_policy(connection,space_id)
+
+    def set_retention(
+        self, space_id, *, expected_revision, conversation_retention_days=_UNSET,
+        summary_retention_days=_UNSET, diary_retention_days=_UNSET,
+    ):
+        if self.version < INDEPENDENT_RETENTION_VERSION:
+            raise ValueError(f"保留时间设置需要先升级记忆核心到版本 {INDEPENDENT_RETENTION_VERSION}")
+        requested = (conversation_retention_days, summary_retention_days, diary_retention_days)
+        with connect(self.dsn) as connection:
+            policy = self._lock(connection, space_id, expected_revision)
+            if not policy:
+                raise ValueError("空间尚未配置")
+            current = [policy[key] for key in RETENTION_FIELDS]
+            days = [old if new is _UNSET else new for old, new in zip(current, requested)]
+            # A CLI-configured period may be outside the choices offered in the browser.
+            for old, new in zip(current, days):
+                if new is not None and (type(new) is not int or (new != old and new not in RETENTION_OPTIONS)):
+                    raise ValueError("请选择 30 天、90 天、1 年或永久")
+            if current == days:
+                return read_policy(connection, space_id)
+            connection.execute(
+                """UPDATE memory_core.space_policies SET conversation_retention_days=%s,
+                summary_retention_days=%s,diary_retention_days=%s,revision=revision+1,
+                updated_at=memory_core.format_timestamp(CURRENT_TIMESTAMP) WHERE bot_id=%s""",
+                (*days, space_id),
+            )
+            self._align_unfinished_revisions(connection, space_id, self.version, expected_revision + 1)
+            return read_policy(connection, space_id)
 
     def set_period_notes(self, space_id, *, expected_revision, enabled):
         from .schema import PERIOD_NOTES_SWITCH_VERSION

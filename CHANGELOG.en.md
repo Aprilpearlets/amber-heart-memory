@@ -25,7 +25,7 @@ What changed in each version. To upgrade, see [Upgrading](README.en.md#upgrading
   - The graph starting-point threshold is now calibrated per embedding model. With Gemini Embedding 2 it previously had no effect.
   - The standard for the AI marking which memories it used is looser: if it drew on a memory, that counts.
   - The total recall time limit goes from 8 to 20 seconds.
-- **Same-day summaries** are kept for 30 days instead of 15.
+- **Original chat messages, same-day summaries and diaries** are kept indefinitely by default. In **Settings → Memories → Retention**, choose 30 days, 90 days or 1 year for each. Upgrading changes the old 30-day chat retention to indefinite and preserves other values. Summaries and diaries start with indefinite retention. Previously deleted records can't be recovered.
 - The getting-started guide now includes writing the persona. Notices use small dots instead of whole red paragraphs, and many messages are written in plainer words.
 
 After upgrading, old default values in your configuration (the 8-second recall limit) are updated automatically; nothing to change by hand.

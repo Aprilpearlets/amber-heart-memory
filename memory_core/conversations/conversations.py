@@ -12,36 +12,22 @@ from ..storage.clock import format_timestamp
 from ..storage.db import connect
 from ..storage.postgres import PostgresStore
 from ..storage.schema import CONVERSATION_VERSION, IMAGE_DESCRIPTION_VERSION, SUMMARY_VERSION
+from ..storage.space import read_policy
 from .conversation_history import ConversationHistory
 
-# Instant summaries only serve the current day (later days are covered by diaries),
-# so they are kept for 15 days even when raw conversations are kept longer.
-SUMMARY_RETENTION_DAYS = 30
 
-
-def invalidate_summaries(c, space, ids, timestamp, *, retention_now=None):
-    age = ""
-    params = [space, ids]
-    if retention_now is not None:
-        age = """OR s.start_at::timestamptz<=%s::timestamptz-make_interval(days=>%s)
-            OR (p.conversation_retention_days IS NOT NULL
-                AND s.start_at::timestamptz<=%s::timestamptz-make_interval(days=>p.conversation_retention_days))"""
-        params.extend([retention_now, SUMMARY_RETENTION_DAYS, retention_now])
+def invalidate_summaries(c, space, ids, timestamp):
     summaries = c.execute(
         """WITH affected AS (
-            SELECT s.id FROM memory_core.conversation_summaries s
-            JOIN memory_core.space_policies p USING(bot_id)
-            WHERE s.bot_id=%s AND s.content_deleted_at IS NULL
-            AND (EXISTS (SELECT 1 FROM memory_core.conversation_summary_turns st
-                WHERE st.summary_id=s.id AND st.bot_id=s.bot_id AND st.turn_id=ANY(%s))
-                """ + age + """)
+            SELECT DISTINCT summary_id FROM memory_core.conversation_summary_turns
+            WHERE bot_id=%s AND turn_id=ANY(%s)
         )
         UPDATE memory_core.conversation_summaries s SET content=NULL,content_deleted_at=%s
         WHERE s.bot_id=%s AND s.content_deleted_at IS NULL
         AND EXISTS (SELECT 1 FROM affected a
-            WHERE a.id IN (s.id,s.first_summary_id,s.second_summary_id,s.third_summary_id))
+            WHERE a.summary_id IN (s.id,s.first_summary_id,s.second_summary_id,s.third_summary_id))
         RETURNING s.id,s.business_date""",
-        (*params, timestamp, space),
+        (space, ids, timestamp, space),
     ).fetchall()
     if summaries:
         # Intact leaves can be merged again when their old rollup is gone.
@@ -124,8 +110,6 @@ class ConversationStore(ConversationHistory, ConversationRounds, PostgresStore):
             if {turn["position_id"] for turn in turns} != selected:
                 raise ConversationConflict("所选轮次不存在或不属于当前空间", "turn_missing")
             live = [turn for turn in turns if turn["content_deleted_at"] is None]
-            if not live:
-                return 0, []
             ids = {turn["id"] for turn in live}
             abandoned_turn_id = None
             if state["active_turn_id"] in ids:
@@ -137,9 +121,11 @@ class ConversationStore(ConversationHistory, ConversationRounds, PostgresStore):
             ):
                 raise ConversationConflict("所选轮次正在回复或等待工具，请等这一轮结束后再删除", "turn_in_progress")
             summaries = (
-                invalidate_summaries(c, self.space_id, list(ids), timestamp)
+                invalidate_summaries(c, self.space_id, [turn["id"] for turn in turns], timestamp)
                 if self.schema_version >= SUMMARY_VERSION else []
             )
+            if not live and not summaries:
+                return 0, []
             if state["active_turn_id"] is not None:
                 manifest = c.execute(
                     "SELECT context_manifest FROM memory_core.conversation_turns WHERE bot_id=%s AND id=%s",
@@ -161,19 +147,18 @@ class ConversationStore(ConversationHistory, ConversationRounds, PostgresStore):
         """Idempotent retention cleanup, also used by the public daily scheduler."""
         timestamp = format_timestamp(now, self.settings)
         with connect(self.dsn) as connection:
+            retention = read_policy(connection, self.space_id)["conversation_retention_days"]
+            if retention is None:
+                return 0
             space_state = self._lock(connection)
             turns = connection.execute(
                 """SELECT t.id FROM memory_core.conversation_turns t
-                JOIN memory_core.space_policies p USING(bot_id)
-                WHERE t.bot_id=%s AND p.conversation_retention_days IS NOT NULL
-                AND t.content_deleted_at IS NULL
-                AND t.created_at::timestamptz<=%s::timestamptz-make_interval(days=>p.conversation_retention_days)
+                WHERE t.bot_id=%s AND t.content_deleted_at IS NULL
+                AND t.created_at::timestamptz<=%s::timestamptz-make_interval(days=>%s)
                 FOR UPDATE OF t""",
-                (self.space_id, now),
+                (self.space_id, now, retention),
             ).fetchall()
             ids = [t["id"] for t in turns]
-            if self.schema_version >= SUMMARY_VERSION:
-                invalidate_summaries(connection, self.space_id, ids, timestamp, retention_now=now)
             if space_state["active_turn_id"] in ids:
                 connection.execute(
                     "UPDATE memory_core.conversation_turns SET generation_state='incomplete',finished_at=%s WHERE id=%s AND bot_id=%s",

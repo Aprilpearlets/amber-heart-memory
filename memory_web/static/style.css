@@ -223,6 +223,12 @@ button.setting-row:not(:disabled):hover { background: transparent; color: #984f5
 .settings-section > .muted { margin: 5px 0 20px; max-width: 620px; line-height: 1.75; }
 .settings-section form { display: grid; gap: 16px; }
 .settings-section .actions { padding: 0; }
+#retention-form { gap: 8px; }
+.retention-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink); font-size: 14px; }
+.retention-row + .retention-row { border-top: 1px solid var(--line); }
+.retention-row { position: relative; min-height: 44px; }
+.retention-select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: pointer; }
+.retention-row:has(.retention-select:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
 #sentinel-form { display: grid; gap: 12px; }
 .sentinel-card { display: grid; gap: 8px; padding: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); font-size: 14px; line-height: 1.65; }
 .sentinel-card .muted { margin: 0; line-height: 1.75; }

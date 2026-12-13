@@ -53,7 +53,7 @@ class ConversationTests(DatabaseTestCase):
             self.assertEqual(row['core_memory'], '\n'.join(old.pop(removed_columns.pop())))
             self.assertGreaterEqual(row['updated_at'], old.pop('updated_at'))
             self.assertEqual({k: row[k] for k in old}, old)
-            self.assertEqual(row['conversation_retention_days'], 30)
+            self.assertIsNone(row['conversation_retention_days'])
             definition = catalog_fingerprint(c)
         self.assertFalse(install(self.owner, settings))
         with connect(self.owner) as c:
@@ -116,6 +116,8 @@ class ConversationTests(DatabaseTestCase):
 
     def test_retention_clears_originals_copies_and_preserves_tombstones(self):
         self.ready()
+        config = SpaceConfiguration(self.owner)
+        config.set_retention('one', expected_revision=1, conversation_retention_days=30)
         moment = datetime.fromisoformat('2026-10-01T02:59:00+08:00')
         record = self.store.begin(BODY, {}, now=moment)
         self.store.finish(record, content='合成回答', finish_reason='tool_calls', now=moment+timedelta(seconds=1), tools=[{'id': 'call1', 'function': {'name': 'synthetic', 'arguments': '{}'}}])
@@ -132,14 +134,13 @@ class ConversationTests(DatabaseTestCase):
             self.assertIsNone(c.execute('SELECT segments FROM memory_core.source_materials').fetchone()['segments'])
             self.assertIsNotNone(c.execute('SELECT content_deleted_at FROM memory_core.conversation_turns').fetchone()['content_deleted_at'])
         record = self.store.begin(BODY, {}, now=moment)
-        config = SpaceConfiguration(self.owner)
-        config.configure('one', Participant('用户'), Participant('助手'), expected_revision=1,
-                         conversation_retention_days=None)
-        config.configure('one', Participant('用户'), Participant('助手'), expected_revision=2)
+        config.set_retention('one', expected_revision=2, conversation_retention_days=None)
+        config.configure('one', Participant('用户'), Participant('助手'), expected_revision=3)
         self.assertEqual(self.store.expire(now=moment+timedelta(days=365)), 0)
 
     def test_late_response_cannot_restore_expired_originals(self):
         self.ready()
+        SpaceConfiguration(self.owner).set_retention('one', expected_revision=1, conversation_retention_days=30)
         moment = datetime.fromisoformat('2026-09-01T12:00:00+08:00')
         record = self.store.begin(BODY, {}, now=moment)
         self.store.expire(now=moment+timedelta(days=30))
@@ -147,6 +148,36 @@ class ConversationTests(DatabaseTestCase):
         with connect(self.app) as c:
             self.assertEqual(c.execute('SELECT count(*) AS n FROM memory_core.conversation_messages').fetchone()['n'], 1)
             self.assertEqual(c.execute('SELECT error_code FROM memory_core.conversation_requests').fetchone()['error_code'], 'source_expired')
+
+    def test_retention_upgrade_changes_30_only_and_default_stays_permanent(self):
+        settings = Settings(3)
+        install(self.owner, settings, target_version=37)
+        config = SpaceConfiguration(self.owner)
+        user, assistant = Participant('用户'), Participant('助手')
+        default = config.configure('old_default', user, assistant, source_retention_days=14)
+        self.assertEqual(default['conversation_retention_days'], 30)
+        for space, days in [('custom', 7), ('longer', 90), ('permanent', None)]:
+            config.configure(space, user, assistant, conversation_retention_days=days)
+
+        self.assertTrue(install(self.owner, settings, target_version=38))
+        legacy = SpaceConfiguration(self.owner)
+        legacy.configure('after_38', user, assistant, conversation_retention_days=30)
+        self.assertTrue(install(self.owner, settings))
+        config = SpaceConfiguration(self.owner)
+        fresh = config.configure('fresh', user, assistant)
+        self.assertIsNone(fresh['conversation_retention_days'])
+        with connect(self.app) as c:
+            policies = {row['bot_id']: row['conversation_retention_days'] for row in c.execute(
+                'SELECT bot_id,conversation_retention_days FROM memory_core.space_policies'
+            )}
+            self.assertEqual(policies, dict(old_default=None, custom=7, longer=90, permanent=None, after_38=30, fresh=None))
+            self.assertFalse(c.execute("""SELECT EXISTS (SELECT 1 FROM memory_core.space_policies
+                WHERE summary_retention_days IS NOT NULL OR diary_retention_days IS NOT NULL) AS value""").fetchone()['value'])
+            self.assertEqual(c.execute("SELECT source_retention_days FROM memory_core.space_policies WHERE bot_id='old_default'").fetchone()['source_retention_days'], 14)
+        config.set_retention('old_default', expected_revision=1, conversation_retention_days=30)
+        self.assertFalse(install(self.owner, settings))
+        with connect(self.app) as c:
+            self.assertEqual(c.execute("SELECT conversation_retention_days FROM memory_core.space_policies WHERE bot_id='old_default'").fetchone()['conversation_retention_days'], 30)
 
     def test_manual_delete_clears_every_version_and_preserves_the_other_daily_input(self):
         self.ready()

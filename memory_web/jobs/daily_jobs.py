@@ -12,6 +12,7 @@ from memory_core.daily.daily_policy import DailySettings
 from memory_core.daily.daily_tasks import DailyTasks
 from memory_core.storage.db import connect
 from memory_core.daily.diaries import DiaryStore
+from memory_core.daily.summaries import SummaryStore
 from ..models.diary_model import DiaryModel
 from ..models.extraction_model import ExtractionModel
 from .daily_extraction import DailyExtraction
@@ -23,7 +24,7 @@ from memory_core.lifecycle.archive_policy import ArchiveSettings
 from memory_core.lifecycle.archives import ArchiveStore
 from memory_core.lifecycle.topic_summaries import TopicSummaryStore
 from memory_core.storage.schema import DELAYED_APPROVAL_VERSION, ARCHIVE_VERSION, TOPIC_SUMMARY_VERSION, RECENT_NOTES_VERSION
-from memory_core.storage.schema import HOOK_VERSION
+from memory_core.storage.schema import HOOK_VERSION, INDEPENDENT_RETENTION_VERSION
 from memory_core.conversations.hook_turns import HookTurns
 from memory_core.bookmarks.recent_notes import RecentNotesStore
 from ..models.topic_summary_model import TopicSummaryModel
@@ -222,6 +223,11 @@ class DailyJobs:
 
     async def cleanup(self, task, store, tasks, now):
         count = await run_in_threadpool(store.expire, now=now)
+        summaries = diaries = 0
+        if store.schema_version >= INDEPENDENT_RETENTION_VERSION:
+            summary_store = await run_in_threadpool(SummaryStore, self.settings.dsn, store.space_id)
+            summaries = await run_in_threadpool(summary_store.expire_summaries, now=now)
+            diaries = await run_in_threadpool(store.expire_diaries, now=now)
         imports=0
         from memory_core.storage.schema import IMPORT_VERSION
         if store.schema_version>=IMPORT_VERSION:
@@ -229,7 +235,9 @@ class DailyJobs:
             imported=await run_in_threadpool(ImportStore,self.settings.dsn,task['bot_id'])
             imports=await run_in_threadpool(imported.expire,now=now)
         await run_in_threadpool(
-            tasks.finish, task, now=now, result=dict(expired_turns=count,expired_import_materials=imports)
+            tasks.finish, task, now=now,
+            result=dict(expired_turns=count, expired_summaries=summaries, expired_diaries=diaries,
+                        expired_import_materials=imports),
         )
 
     async def run_space(self, space, now, *, topic_cycle=None):

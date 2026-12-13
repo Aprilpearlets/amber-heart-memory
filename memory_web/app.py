@@ -152,6 +152,17 @@ class AutoApprovalPatch(Body):
     auto_approve_enabled: StrictBool
 
 
+class RetentionSettings(Body):
+    conversation_retention_days: StrictInt | None
+    summary_retention_days: StrictInt | None
+    diary_retention_days: StrictInt | None
+
+
+class RetentionPatch(Body):
+    expected_revision: Annotated[StrictInt, Field(gt=0)]
+    retention: RetentionSettings
+
+
 class PeriodNotesPatch(Body):
     expected_revision: Annotated[StrictInt, Field(gt=0)]
     period_notes_enabled: StrictBool
@@ -602,6 +613,12 @@ def create_app(
             expected_revision=body.expected_revision,
             enabled=body.auto_approve_enabled,
         )
+        return catalog.configuration(space)
+
+    @app.patch("/api/spaces/{space}/retention")
+    def update_retention(space: str, body: RetentionPatch):
+        require_space(space)
+        config.set_retention(space, expected_revision=body.expected_revision, **body.retention.model_dump())
         return catalog.configuration(space)
 
     @app.patch("/api/spaces/{space}/period-notes")

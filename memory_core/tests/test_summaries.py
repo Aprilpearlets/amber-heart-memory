@@ -379,17 +379,22 @@ class SummaryTests(DatabaseTestCase):
                 (identifier, self.day, tomorrow["turn_id"]),
             )
 
-    def test_expiry_clears_summary_and_rollup_text_with_raw_but_keeps_coverage(self):
+    def test_expiry_clears_summary_and_rollup_text_but_keeps_raw_and_coverage(self):
+        self.config.set_retention("one", expected_revision=1, summary_retention_days=30)
         self.summary = SummaryStore(
             self.app,
             "one",
             SummarySettings(trigger_messages=4, retain_turns=1, rollup_trigger=3),
         )
         self.seed(4)
-        leaves = [self.save_next("一级") for i in range(3)]
-        merged = self.save_next("二次")
-        self.store.expire(now=self.now + timedelta(days=31))
+        for _ in range(3):
+            self.save_next("一级")
+        self.save_next("二次")
+        self.assertEqual(self.summary.expire_summaries(now=self.now + timedelta(days=30)), 0)
+        self.assertEqual(self.summary.expire_summaries(now=self.now + timedelta(days=31)), 4)
+        self.assertEqual(self.summary.expire_summaries(now=self.now + timedelta(days=32)), 0)
         with connect(self.app) as c:
+            self.assertTrue(c.execute("SELECT bool_and(content_parts IS NOT NULL) AS intact FROM memory_core.conversation_messages").fetchone()["intact"])
             self.assertTrue(
                 all(
                     s["content"] is None
@@ -405,7 +410,7 @@ class SummaryTests(DatabaseTestCase):
                 3,
             )
 
-    def test_summaries_expire_after_thirty_days(self):
+    def test_summaries_and_retry_status_follow_the_space_retention(self):
         self.summary = SummaryStore(
             self.app,
             "one",
@@ -413,12 +418,33 @@ class SummaryTests(DatabaseTestCase):
         )
         self.seed(4)
         self.save_next("一级")
-        self.store.expire(now=self.now + timedelta(days=29))
+        attempt = self.summary.start_attempt(self.day, rebuild=True)
+        self.summary.finish_attempt(attempt, "failed", error="summary_failed")
+        self.assertEqual(self.store.expire(now=self.now + timedelta(days=400)), 0)
+        self.assertEqual(self.summary.expire_summaries(now=self.now + timedelta(days=400)), 0)
+        self.assertEqual(self.summary.status(now=self.now + timedelta(days=400))["status"], "failed")
+        self.config.set_retention("one", expected_revision=1, conversation_retention_days=30, summary_retention_days=90)
+        self.assertEqual(self.store.expire(now=self.now + timedelta(days=31)), 4)
+        self.assertEqual(self.summary.expire_summaries(now=self.now + timedelta(days=31)), 0)
         with connect(self.app) as c:
-            self.assertIsNotNone(c.execute("SELECT content FROM memory_core.conversation_summaries").fetchone()["content"])
-        self.store.expire(now=self.now + timedelta(days=31))
+            self.assertEqual([item["content"] for item in active_summaries(c, "one", self.day)], ["一级"])
+        self.assertEqual(self.summary.status(now=self.now + timedelta(days=31))["status"], "failed")
+        self.assertEqual(self.summary.expire_summaries(now=self.now + timedelta(days=91)), 1)
+        self.assertEqual(self.summary.status(now=self.now + timedelta(days=91))["status"], "idle")
         with connect(self.app) as c:
             self.assertIsNone(c.execute("SELECT content FROM memory_core.conversation_summaries").fetchone()["content"])
+
+    def test_manual_delete_from_a_stale_record_list_still_clears_covering_summary(self):
+        self.config.set_retention("one", expected_revision=1, conversation_retention_days=30)
+        first, *_ = self.seed(14)
+        self.save_next("覆盖已过期轮次的摘要")
+        now = self.now + timedelta(days=31)
+        self.assertEqual(self.store.expire(now=now), 14)
+        with connect(self.app) as c:
+            self.assertEqual(len(active_summaries(c, "one", self.day)), 1)
+        self.assertEqual(self.store.delete_positions([first["turn_id"]], now=now), (0, [self.day]))
+        with connect(self.app) as c:
+            self.assertEqual(active_summaries(c, "one", self.day), [])
 
     def test_cross_worker_job_lock_prevents_duplicate_model_work(self):
         other = SummaryStore(self.app, "one")

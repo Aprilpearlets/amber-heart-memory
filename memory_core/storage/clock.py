@@ -33,3 +33,10 @@ def business_day_label(value: datetime, settings: Settings) -> date:
     local_date = value.astimezone(ZoneInfo(settings.timezone)).date()
     start, _ = business_day_bounds(local_date, settings)
     return local_date if instant >= start.astimezone(timezone.utc) else local_date - timedelta(days=1)
+
+
+def first_retained_day(today: date, days: int | None) -> str:
+    """Include the last N completed business days and the current day."""
+    if days is None:
+        return date.min.isoformat()
+    return date.fromordinal(max(1, today.toordinal() - days)).isoformat()

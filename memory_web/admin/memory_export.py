@@ -82,7 +82,7 @@ def markdown(dsn, space, version, policy, now, zone):
         if not has_diaries:
             yield "暂无\n\n"
 
-        retention = policy.get("conversation_retention_days", 30)
+        retention = policy.get("conversation_retention_days")
         scope = f"只包含最近 {retention} 天" if retention is not None else "全部保留记录"
         yield f"# 聊天原话（{scope}）\n\n"
         last_day = None

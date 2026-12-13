@@ -164,7 +164,7 @@ class WebImportTests(DatabaseTestCase):
         response = self.http.get(path)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.text.count("\n暂无\n"), 5)
-        self.assertIn("# 聊天原话（只包含最近 30 天）", response.text)
+        self.assertIn("# 聊天原话（全部保留记录）", response.text)
         self.assertIn("\n".join(MEMORY_EXPORT_MARKERS), response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(guest.get(path, params={"format": "json"}).status_code, 401)
@@ -237,6 +237,9 @@ class WebImportTests(DatabaseTestCase):
             turn = store.begin(dict(model="test", messages=[dict(role="user", content=body)]),
                 {"operation": "new"}, now=stamp)
             store.finish(turn, content=f"{body}的回复", finish_reason="stop", now=stamp)
+        permanent_export = self.http.get("/api/spaces/one/memory-export")
+        self.assertIn("# 聊天原话（全部保留记录）", permanent_export.text)
+        self.assertIn("超期原话", permanent_export.text)
         with connect(self.owner) as connection:
             connection.execute("UPDATE memory_core.space_policies SET conversation_retention_days=7 WHERE bot_id='one'")
             connection.execute(

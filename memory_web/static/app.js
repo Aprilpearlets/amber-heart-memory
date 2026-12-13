@@ -1,7 +1,7 @@
 import {coreMemoryPage, memosPage} from "./memos.js?v=41";
 import {importsPage} from "./imports.js?v=81";
 import {readPersonaFile} from "./persona-file.js?v=1";
-import {MANUAL} from "./manual.js?v=7";
+import {MANUAL} from "./manual.js?v=9";
 import {MODEL_ROLES_PATH, modelSettingsPage} from "./model-settings.js?v=17";
 
 const basePath = new URL(import.meta.url).pathname.replace(
@@ -120,6 +120,11 @@ const encodedSpace = () => encodeURIComponent(state.space);
 const url = (suffix) => `/api/spaces/${encodedSpace()}${suffix}`;
 const NAV_PAGES = ["overview", "review", "memories", "conversations", "settings"];
 const OVERVIEW_PAGES = ["diaries", "summaries", "core-memory", "bookmarks"];
+const RETENTION_LABELS = {
+  conversation_retention_days: "聊天原话",
+  summary_retention_days: "及时摘要",
+  diary_retention_days: "日记",
+};
 const SETTINGS_GROUPS = [
   ["连接", {
     "set-models": ["模型配置", "MODEL SETTINGS"],
@@ -133,6 +138,7 @@ const SETTINGS_GROUPS = [
   }],
   ["记忆", {
     "set-import": ["导入", "BRING YOUR MEMORIES"],
+    "set-retention": ["保留时间", "RETENTION"],
     "set-review": ["自动入库", "AUTO APPROVAL"],
     "set-bookmarks": ["记忆书签", "BOOKMARKS"],
     "set-sentinel": ["哨兵", "RECALL SENTINEL"],
@@ -146,13 +152,14 @@ const FROM_OVERVIEW = OVERVIEW_PAGES;
 const FROM_SETTINGS = [...Object.keys(SETTINGS_PAGES), "imports"];
 const pageCache = new Map();
 let pageDataRevision = 0;
-const configurationViews = ["settings", "set-together", "set-people", "set-persona", "set-review", "set-bookmarks", "set-sentinel", "core-memory"];
+const configurationViews = ["settings", "set-together", "set-people", "set-persona", "set-retention", "set-review", "set-bookmarks", "set-sentinel", "core-memory"];
 const configurationPages = [...configurationViews, "overview", "memories", "review", "imports"];
 const reviewPages = ["review", "overview", "memories"];
 const affectedPages = {
   configuration: configurationPages,
   participants: configurationPages,
   persona: configurationPages,
+  retention: [...configurationPages, "summaries", "diaries", "conversations"],
   "auto-approval": configurationPages,
   "period-notes": [...configurationPages, "bookmarks"],
   sentinel: configurationPages,
@@ -1695,24 +1702,46 @@ const bodyText = (parts) => (parts || []).map((part) => part.type === "text" ? p
 const shortTime = (value) => value ? value.slice(5, 16).replace("T", " ") : "";
 // The space list carries the assistant's configured name.
 const assistantName = () => state.spaces.find((space) => space.id === state.space)?.name || "";
+function retentionLabel(days) {
+  if (days == null) return "永久";
+  return days === 365 ? "1 年" : `${days} 天`;
+}
 // One fold per day, newest open: today is what matters; older days stay a tap away.
 async function summariesPage(main, epoch, read) {
-  const data = await read(url("/summaries?size=100"));
-  if (epoch !== state.epoch) return;
-  if (!data.items.length) {
-    main.innerHTML = '<section id="summary-library" aria-label="及时摘要记录"><p class="empty">还没有及时摘要。对话达到条件后会自动生成。</p></section>';
-    return;
-  }
-  const days = new Map();
   let closeEditor;
-  for (const item of data.items) {
-    if (!days.has(item.business_date)) days.set(item.business_date, []);
-    days.get(item.business_date).push(item);
+  let serial = 0;
+  async function load(page, fetchPage = api) {
+    const request = ++serial;
+    const data = await fetchPage(url(page === 1 ? "/summaries?size=100" : `/summaries?size=100&page=${page}`));
+    if (epoch !== state.epoch || request !== serial) return;
+    const days = new Map();
+    for (const item of data.items) {
+      if (!days.has(item.business_date)) days.set(item.business_date, []);
+      days.get(item.business_date).push(item);
+    }
+    const time = (item) => `${(item.start_at || "").slice(11, 16)}–${(item.end_at || "").slice(11, 16)}`;
+    const history = [...days].map(([day, items], index) =>
+      `<details class="summary-day" ${index === 0 ? "open" : ""}><summary><span>${diaryDate(day)}</span></summary>${items.map((item) =>
+        `<article class="summary-entry card" data-summary="${esc(item.id)}"><h2 class="summary-when">${esc(time(item))}</h2><div class="summary-reader"></div></article>`).join("")}</details>`).join("");
+    const retention = data.summary_retention_days;
+    const scope = retention == null ? "及时摘要永久保留。" : `及时摘要保留最近 ${retentionLabel(retention)}。`;
+    const paginated = data.total > data.size || data.page > 1;
+    const empty = page === 1 ? "还没有及时摘要。对话达到条件后会自动生成。" : "这一页没有及时摘要。";
+    main.innerHTML = `<section id="summary-library" aria-label="及时摘要记录">${history || `<p class="empty">${empty}</p>`}${paginated ? pager(data) : ""}<p class="muted summary-retention">${esc(scope)}</p></section>`;
+    for (const item of data.items) {
+      show($(`[data-summary="${item.id}"] .summary-reader`, main), item);
+    }
+    if (paginated) wirePager(main, data, async (next) => {
+      if (!await allowLeave() || epoch !== state.epoch) return;
+      closeEditor?.();
+      try {
+        await load(next);
+        if (epoch === state.epoch) window.scrollTo(0, 0);
+      } catch (error) {
+        if (epoch === state.epoch) message(error.message);
+      }
+    });
   }
-  const time = (item) => `${(item.start_at || "").slice(11, 16)}–${(item.end_at || "").slice(11, 16)}`;
-  main.innerHTML = `<section id="summary-library" aria-label="及时摘要记录">${[...days].map(([day, items], index) =>
-    `<details class="summary-day" ${index === 0 ? "open" : ""}><summary><span>${diaryDate(day)}</span></summary>${items.map((item) =>
-      `<article class="summary-entry card" data-summary="${esc(item.id)}"><h2 class="summary-when">${esc(time(item))}</h2><div class="summary-reader"></div></article>`).join("")}</details>`).join("")}<p class="muted summary-retention">只保留最近 30 天，更早的日子可以看日记。</p></section>`;
   function show(target, saved) {
     const editButton = saved.revision
       ? '<div class="summary-actions"><button type="button" class="quiet edit-summary">编辑</button></div>'
@@ -1735,9 +1764,7 @@ async function summariesPage(main, epoch, read) {
       });
     };
   }
-  for (const item of data.items) {
-    show($(`[data-summary="${item.id}"] .summary-reader`, main), item);
-  }
+  await load(1, read);
 }
 const RECALL_STEPS = {cleaning: "整理关键词", keyword: "关键词搜索", embedding: "理解这句话", vector: "按意思搜索", graph_seeds: "按人和事搜索", graph: "按人和事搜索", keyword_entity_filter: "按人和事搜索", hydrate: "读取记忆", document_rerank: "第一道排序", llm_rerank: "挑选记忆", source_references: "读取来源"};
 function recallReason(code, step) {
@@ -2213,7 +2240,7 @@ async function settingsPage(main, initialize, epoch, read) {
     ? `<label class="space-settings"><span>记忆空间</span><select id="space">${state.spaces.map((space) => `<option value="${esc(space.id)}" ${space.id === state.space ? "selected" : ""}>${esc(space.name)}</option>`).join("")}</select></label>`
     : "";
   const exportURL = appPath(url("/memory-export"));
-  const exportRow = `<div class="setting-row memory-export"><a href="${exportURL}" download>导出记忆</a><a class="meta" href="${exportURL}?format=json" aria-describedby="memory-json-help" download>导出为 JSON</a><span class="meta" id="memory-json-help">结构化格式，方便程序或 AI 处理</span></div>`;
+  const exportRow = `<div class="setting-row memory-export"><a href="${exportURL}" download>导出记忆（含聊天原话）</a><a class="meta" href="${exportURL}?format=json" aria-describedby="memory-json-help" download>导出为 JSON</a><span class="meta" id="memory-json-help">结构化格式，方便程序或 AI 处理</span></div>`;
   const groups = SETTINGS_GROUPS.map(([title, pages]) => `<section class="settings-group"><h2>${title}</h2>${Object.entries(pages).map(([page, [label]]) =>
     `<a class="setting-row" href="${pageURL(page)}" data-go="${page}"><span>${label}</span><span class="setting-chevron" aria-hidden="true">›</span></a>`).join("")}${title === "记忆" ? exportRow : ""}</section>`).join("");
   main.innerHTML = `${spaceSection}<nav class="settings-groups" aria-label="设置项目">${groups}</nav>${logoutHTML()}${config.version ? `<p class="meta app-version">当前版本 v${esc(config.version)}</p>` : ""}`;
@@ -2253,6 +2280,17 @@ function settingContent(page, config) {
     case "set-import":
       return `<p class="muted">把以前的聊天记录或你自己整理的记忆搬过来，整理成卡片。不导入也可以，从零开始。</p>
       <button type="button" class="primary" data-go="imports">去导入</button>`;
+    case "set-retention": {
+      const options = config.retention_options;
+      const rows = Object.entries(RETENTION_LABELS).map(([key, label]) => {
+        const days = config[key];
+        const custom = options.includes(days) ? "" : `<option value="${esc(days)}" selected hidden>${esc(retentionLabel(days))}</option>`;
+        const choices = options.map((option) => `<option value="${esc(option ?? "forever")}" ${days === option ? "selected" : ""}>${esc(retentionLabel(option))}</option>`).join("");
+        return `<label class="retention-row"><span>${label}</span><span class="setting-end"><span class="setting-current">${esc(retentionLabel(days))}</span><span class="setting-chevron model-role-caret" aria-hidden="true">›</span></span><select class="retention-select" name="${key}" aria-label="${label}保留时间">${custom}${choices}</select></label>`;
+      }).join("");
+      return `<p class="muted" id="retention-help">到期自动清理；记忆卡一直保留，不想要的可以在记忆页删除。</p>
+      <form id="retention-form" aria-describedby="retention-help"><div class="retention-options">${rows}</div>${saveStatusHTML()}</form>`;
+    }
     case "set-review":
       return `<form id="auto-approval-form">
       <label class="check" for="auto-approval">
@@ -2341,6 +2379,17 @@ async function settingPage(main, page, epoch, read) {
     case "set-import":
       wireGo(main);
       break;
+    case "set-retention": {
+      const form = $("#retention-form", main);
+      form.querySelectorAll(".retention-select").forEach((select) => select.addEventListener("change", () => {
+        select.closest(".retention-row").querySelector(".setting-current").textContent = select.selectedOptions[0]?.textContent || "";
+      }));
+      autosaveSetting(form, "/retention", "retention", () => Object.fromEntries(Object.keys(RETENTION_LABELS).map((key) => {
+        const value = form.elements[key].value;
+        return [key, value === "forever" ? null : Number(value)];
+      })));
+      break;
+    }
     case "set-review": {
       const form = $("#auto-approval-form", main);
       autosaveSetting(form, "/auto-approval", "auto_approve_enabled", () => form.elements.auto_approve_enabled.checked);

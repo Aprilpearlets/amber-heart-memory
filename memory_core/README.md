@@ -250,7 +250,7 @@ python3 memory_core/dev/environment.py destroy
 
 原文编号使用 BIGINT identity，关联均携带空间约束；跨空间引用不能落库。同一时间线位置最多一份 current，candidate 不会提前挤掉旧版；replaced 仅留档，首发没有恢复接口，不在后续对话页显示。业务日按用户消息到达服务的时间一次确定，回复或工具续轮跨界也跟随原轮次。文字与时间分开，图片数据/地址、思考和内部注入不保存为新原料；工具循环由客户端执行，按调用编号接续同一轮并冻结上下文；整批编号不能匹配时，核对调用条数及工具名顺序后记回原编号，本轮消息照客户端重发内容透传；回执过滤由网页代理负责，摘要只消费已定版的整轮正文，见下方版本 12。
 
-对话保留默认 30 天，NULL 表示永久，与既有导入材料 `source_retention_days` 分开，不覆盖其值。配置空间时可传 `conversation_retention_days`，CLI 对应 `--conversation-retention-days N` 或 `--conversation-retention-forever`；省略则保留已有值，新空间使用默认值。仍使用配置所有者和预期修订号。及时摘要固定只保留 15 天（`SUMMARY_RETENTION_DAYS`，只服务当天，往日由日记接手）；对话保留更短时随对话一起清理。
+`conversation_retention_days` 控制聊天原话。核心版本 38 起默认 NULL（永久），并将升级前值为 30 的空间改为永久，其他值保留。版本 39 新增 `summary_retention_days` 和 `diary_retention_days`，新旧空间这两项默认都是 NULL。摘要与日记按各自的保留期和业务日期清理。导入材料的保留期由 `source_retention_days` 单独控制。原话的 CLI 可用 `--conversation-retention-days N` 或 `--conversation-retention-forever`，省略时沿用空间已有设置，新空间使用默认值。修改需要配置所有者和预期修订号。
 
 `ConversationStore.expire(now=带偏移时间)` 是清理入口，由网页每日任务自动调度：清空到期轮次的正文、工具载荷、冻结内容及召回记录，保留编号和来源墓碑；已复制到 `source_materials` 的原文以 `segment_id=conversation-message:<消息编号>` 关联，同事务清空相应材料，已生成卡片保留。迟到的生成任务不能把已过期正文写回来。冻结全文仅供正在进行的轮次重放，结束即释放，后续对话页读取组成清单。摘要结果表在 3D 保存完整轮次的实际覆盖关系，不能把消息最大编号当成唯一消费状态。
 
@@ -320,7 +320,7 @@ python3 memory_core/dev/environment.py destroy
 
 `ArchiveSettings` 集中维护期限：规则 365、反思 180、知识 180、事件 120、情绪 365 天，对应 `.env.example` 中 `MEMORY_ARCHIVE_*_DAYS`。豁免层永不归档，里程碑至少 365 天。计时使用 `last_used_at`，为空才用 `created_at`，再与 `restored_at` 取较晚者；不使用内容日期，也不因改标题或主题重计。按实际经过天数计算，时区与时间文本格式沿用安装配置。
 
-回执保护默认最近 14 天、至少 20 轮、回执率不低于 0.8，通过 `MEMORY_ARCHIVE_RECEIPT_WINDOW_DAYS / RECEIPT_MIN_SAMPLES / RECEIPT_MIN_RATE` 配置（后两项同样带 `MEMORY_ARCHIVE_` 前缀）。只统计当前采用、已经结束、确实记录过卡片注入且仍在保留期内的轮次；任一步报告使用或明确报告未使用均算一轮有效回执。工具多步、同编号重试不增加样本，已替换版本、未注入、尚未结束的轮次不计；结束但未报告的失败或中断轮次计入未报告。样本不足或比例低时整次跳过归档，下一次每日任务重新判断。14 天能平滑单日波动且处于默认 30 天保留窗口内；20 轮避免少量回复决定结果；80% 容许偶发漏标，同时拦住持续漏标。
+回执保护默认最近 14 天、至少 20 轮、回执率不低于 0.8，通过 `MEMORY_ARCHIVE_RECEIPT_WINDOW_DAYS / RECEIPT_MIN_SAMPLES / RECEIPT_MIN_RATE` 配置（后两项同样带 `MEMORY_ARCHIVE_` 前缀）。只统计当前采用、已经结束、确实记录过卡片注入且仍在保留期内的轮次；任一步报告使用或明确报告未使用均算一轮有效回执。工具多步、同编号重试不增加样本，已替换版本、未注入、尚未结束的轮次不计；结束但未报告的失败或中断轮次计入未报告。样本不足或比例低时整次跳过归档，下一次每日任务重新判断。14 天能平滑单日波动，20 轮避免少量回复决定结果，80% 容许偶发漏标并拦住持续漏标。
 
 `ArchiveStore.archive_task` 在已有每日任务执行权保护下锁卡后重新判断，归档和任务完成同一事务；出错整次回滚并由原重试机制继续。`restore(card_id, expected_archived_at=..., now=...)` 核对当前归档时间，旧按钮遇到新一轮归档返回冲突。恢复只清空当前归档标记、写恢复时间；保留原入库时间、使用时间和次数。重复恢复已经在场的卡片不再次延长时钟，不调用模型。
 

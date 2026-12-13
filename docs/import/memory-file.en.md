@@ -23,4 +23,4 @@ The model adds a title, summary and topics. It keeps text that already meets the
 
 In the Amber Heart admin web app, go to **Settings → Import → Go to import** (设置 → 导入记忆 → 去导入), choose the self-organized memory source, upload the file, preview it, then confirm the import.
 
-In another Amber Heart installation, you can select the entire Markdown file downloaded from **Settings → Memories → Export memories** (设置 → 记忆 → 导出记忆). The browser uploads only the memory cards. Confirming the import runs card extraction again, incurs model costs, and may produce different cards.
+In another Amber Heart installation, you can select the entire Markdown file downloaded from **Settings → Memories → Export memories (with chat messages)** (设置 → 记忆 → 导出记忆（含聊天原话）). The browser uploads only the memory cards. Confirming the import runs card extraction again, incurs model costs, and may produce different cards.

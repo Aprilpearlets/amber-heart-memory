@@ -928,6 +928,37 @@ class AdminTests(DatabaseTestCase):
             client.get("/api/spaces/other/overview").status_code, 404
         )
 
+    def test_retention_requires_admin_and_a_current_revision(self):
+        self.space()
+        self.space("other")
+        path = "/api/spaces/sample/retention"
+        values = dict(conversation_retention_days=90, summary_retention_days=30, diary_retention_days=365)
+        body = dict(expected_revision=1, retention=values)
+        self.assertEqual(self.http.patch(path, json=body, headers={"Origin": ORIGIN}).status_code, 401)
+        self.login()
+        self.assertEqual(self.http.patch(path, json=body, headers={"Origin": ORIGIN}).status_code, 403)
+        configuration = self.http.get("/api/spaces/sample/configuration").json()
+        self.assertTrue(all(configuration[key] is None for key in values))
+        self.assertEqual(configuration["retention_options"], [30, 90, 365, None])
+        for invalid, status in ((True, 422), (30.0, 422), ("90", 422), (10, 400), (-1, 400)):
+            response = self.write(path, body | {"retention": values | {"diary_retention_days": invalid}}, "PATCH")
+            self.assertEqual(response.status_code, status, response.text)
+        response = self.write(path, body, "PATCH")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual({key: response.json()[key] for key in values}, values)
+        self.assertEqual(response.json()["revision"], 2)
+        self.assertEqual(self.write(path, body, "PATCH").status_code, 409)
+        other = self.http.get("/api/spaces/other/configuration").json()
+        self.assertTrue(all(other[key] is None for key in values))
+        configuration = self.config.configure("sample", Participant("小禾"), Participant("林舟"),
+                                              expected_revision=2, conversation_retention_days=7)
+        self.assertEqual(configuration["conversation_retention_days"], 7)
+        values.update(conversation_retention_days=7, diary_retention_days=None)
+        response = self.write(path, dict(expected_revision=3, retention=values), "PATCH")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual({key: response.json()[key] for key in values}, values)
+        self.assertEqual(self.http.get("/api/spaces/sample/summaries").json()["summary_retention_days"], 30)
+
     def test_acquaintance_date_configuration_lifecycle_and_older_participant_saves(self):
         self.space()
         self.space("other")
@@ -1061,7 +1092,9 @@ class UpgradeTests(DatabaseTestCase):
             with connect(self.app) as connection:
                 after_policy = connection.execute("SELECT * FROM memory_core.space_policies WHERE bot_id='sample'").fetchone()
                 self.assertIsNone(after_policy.pop("acquaintance_date"))
-                self.assertEqual(after_policy.pop("conversation_retention_days"), 30)
+                self.assertIsNone(after_policy.pop("conversation_retention_days"))
+                self.assertIsNone(after_policy.pop("summary_retention_days"))
+                self.assertIsNone(after_policy.pop("diary_retention_days"))
                 self.assertEqual(after_policy.pop("persona"), "")
                 self.assertTrue(after_policy.pop("auto_approve_enabled"))
                 self.assertTrue(after_policy.pop("period_notes_enabled"))

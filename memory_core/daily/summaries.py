@@ -1,18 +1,18 @@
 """Versioned whole-turn summaries; model calls are deliberately outside this store."""
 
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
 from ..conversations import chat_text as text
-from ..storage.clock import business_day_label, format_timestamp
+from ..storage.clock import business_day_label, first_retained_day, format_timestamp
 from ..conversations.conversation_material import UNCOVERED_TURNS, dialogue_input, uncovered_message_count
 from ..conversations.conversation_rounds import fingerprint
-from ..conversations.conversations import ConversationStore, SUMMARY_RETENTION_DAYS
+from ..conversations.conversations import ConversationStore
 from ..storage.db import background_lock, connect
-from ..storage.schema import SUMMARY_EDIT_VERSION, SUMMARY_PROGRESS_VERSION, SUMMARY_VERSION
+from ..storage.schema import INDEPENDENT_RETENTION_VERSION, SUMMARY_EDIT_VERSION, SUMMARY_PROGRESS_VERSION, SUMMARY_VERSION
 from ..storage.space import read_policy
 from .summary_policy import SummarySettings, summary_batch
 
@@ -29,7 +29,8 @@ def active_summaries(connection, space, day):
         (space, day),
     ).fetchall()
     covered = connection.execute(
-        """SELECT st.summary_id,st.turn_id,t.history_state,t.content_deleted_at
+        """SELECT st.summary_id,st.turn_id,t.history_state,
+        t.context_manifest ? 'deleted_fingerprints' AS manually_deleted
         FROM memory_core.conversation_summary_turns st JOIN memory_core.conversation_turns t
         ON (t.id,t.bot_id)=(st.turn_id,st.bot_id) WHERE st.bot_id=%s AND st.business_date=%s""",
         (space, day),
@@ -41,7 +42,7 @@ def active_summaries(connection, space, day):
             row["level"] == 1
             and matches
             and all(
-                r["history_state"] == "current" and r["content_deleted_at"] is None
+                r["history_state"] == "current" and not r["manually_deleted"]
                 for r in matches
             )
         ):
@@ -101,6 +102,33 @@ class SummaryStore(ConversationStore):
             raise ValueError("及时摘要需要先升级记忆核心到版本 12")
         self.summary_settings = settings or SummarySettings()
 
+    def expire_summaries(self, *, now):
+        with connect(self.dsn) as c:
+            policy = read_policy(c, self.space_id)
+            days = policy.get("summary_retention_days")
+            if days is None:
+                return 0
+            self._lock(c)
+            cutoff = first_retained_day(business_day_label(now, self.settings), days)
+            return c.execute(
+                """UPDATE memory_core.conversation_summaries SET content=NULL,content_deleted_at=%s
+                WHERE bot_id=%s AND business_date<%s AND content_deleted_at IS NULL""",
+                (format_timestamp(now, self.settings), self.space_id, cutoff),
+            ).rowcount
+
+    def _retention_days(self, c):
+        if self.schema_version < INDEPENDENT_RETENTION_VERSION:
+            return None
+        return c.execute(
+            "SELECT summary_retention_days FROM memory_core.space_policies WHERE bot_id=%s",
+            (self.space_id,),
+        ).fetchone()["summary_retention_days"]
+
+    def retains_day(self, day, *, now):
+        today = business_day_label(now, self.settings)
+        with connect(self.dsn) as c:
+            return day >= first_retained_day(today, self._retention_days(c))
+
     def edit(self, identifier, content, expected_revision):
         if self.schema_version < SUMMARY_EDIT_VERSION:
             raise SummaryConflict("请先升级记忆核心以修改及时摘要")
@@ -155,7 +183,7 @@ class SummaryStore(ConversationStore):
         day = today.isoformat()
         with connect(self.dsn) as c:
             attempt = self._last_attempt(c)
-            if attempt and attempt["business_date"] < (today - timedelta(days=SUMMARY_RETENTION_DAYS)).isoformat():
+            if attempt and attempt["business_date"] < first_retained_day(today, self._retention_days(c)):
                 attempt = None
             if attempt and attempt["status"] == "generating" and c.execute(
                 "SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0)) AS free",
@@ -312,11 +340,15 @@ class SummaryStore(ConversationStore):
             or not 1 <= len(model) <= 256
         ):
             raise ValueError("摘要正文或型号无效")
-        timestamp = format_timestamp(now or datetime.now(timezone.utc), self.settings)
+        now = now or datetime.now(timezone.utc)
+        timestamp = format_timestamp(now, self.settings)
         with connect(self.dsn) as c:
             policy = read_policy(c, self.space_id)
             self._lock(c)
             if policy["revision"] != plan["policy_revision"]:
+                return None
+            today = business_day_label(now, self.settings)
+            if plan["day"] < first_retained_day(today, policy.get("summary_retention_days")):
                 return None
             ids = plan["source_ids"]
             if plan["level"] == 1:

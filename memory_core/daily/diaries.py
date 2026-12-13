@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from psycopg.types.json import Jsonb
 
 from ..conversations import chat_text as text
-from ..storage.clock import format_timestamp
+from ..storage.clock import business_day_label, first_retained_day, format_timestamp
 from ..conversations.conversation_material import dialogue_input, finished_day
 from ..conversations.conversations import ConversationStore
 from .daily_tasks import finish_task, require_task
@@ -45,11 +45,25 @@ class DiaryStore(ConversationStore):
                 (self.space_id, day),
             ).fetchone()
 
+    def expire_diaries(self, *, now):
+        with connect(self.dsn) as c:
+            days = read_policy(c, self.space_id).get("diary_retention_days")
+            if days is None:
+                return 0
+            cutoff = first_retained_day(business_day_label(now, self.settings), days)
+            return c.execute(
+                "DELETE FROM memory_core.conversation_diaries WHERE bot_id=%s AND business_date<%s",
+                (self.space_id, cutoff),
+            ).rowcount
+
     def _source(self, c, day, now):
         source = finished_day(c, self.space_id, day, self.settings, now, "diary")
         if source["status"] != "ready":
             return source
         policy, turns = source["policy"], source["turns"]
+        today = business_day_label(now, self.settings)
+        if day < first_retained_day(today, policy.get("diary_retention_days")):
+            return dict(status="skip", reason="diary_retention_expired")
         dialogue, digest, _ = dialogue_input(
             c, self.space_id, turns, policy, self.settings
         )

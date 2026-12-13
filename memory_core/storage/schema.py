@@ -1,6 +1,6 @@
 """Supported storage versions; migrations are ordered and immutable once applied."""
 
-LATEST_VERSION = 37
+LATEST_VERSION = 39
 GRAPH_VERSION = 3
 DRAFT_VERSION = 4
 REVIEW_VERSION = 5
@@ -36,6 +36,7 @@ SUMMARY_PROGRESS_VERSION = 34
 SUMMARY_EDIT_VERSION = 35
 SUPPLEMENT_VERSION = 36
 RECALL_SENTINEL_VERSION = 37
+INDEPENDENT_RETENTION_VERSION = 39
 SUPPORTED_VERSIONS = frozenset(range(1, LATEST_VERSION + 1))
 
 MIGRATION_FILES = {
@@ -75,4 +76,6 @@ MIGRATION_FILES = {
     35: "035_summary_revision.sql",
     36: "036_conversation_supplements.sql",
     37: "037_recall_sentinel.sql",
+    38: "038_conversation_retention.sql",
+    39: "039_summary_and_diary_retention.sql",
 }

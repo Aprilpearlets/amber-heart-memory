@@ -197,7 +197,7 @@ class DailyJobTests(DatabaseTestCase):
             self.model.release.set()
         self.assertEqual(len(self.model.calls), 1)
 
-    def test_daily_cleanup_clears_raw_tools_summaries_and_material_copies_but_keeps_diary(
+    def test_daily_cleanup_uses_each_retention_setting_independently(
         self,
     ):
         old = self.day - timedelta(days=40)
@@ -239,12 +239,13 @@ class DailyJobTests(DatabaseTestCase):
                     format_timestamp(then, self.core),
                 ),
             )
+        config = SpaceConfiguration(self.owner)
+        config.set_retention("one", expected_revision=1, conversation_retention_days=30)
         self.tick()
         with connect(self.app) as c:
             for table, column in (
                 ("conversation_messages", "content_parts"),
                 ("conversation_tool_events", "payload"),
-                ("conversation_summaries", "content"),
                 ("source_materials", "segments"),
             ):
                 self.assertTrue(
@@ -255,7 +256,17 @@ class DailyJobTests(DatabaseTestCase):
                         )
                     )
                 )
+            self.assertEqual(c.execute("SELECT content FROM memory_core.conversation_summaries").fetchone()["content"], "合成摘要")
         self.assertEqual(self.diaries.get(old.isoformat())["content"], "保留的日记")
+        config.set_retention("one", expected_revision=2, summary_retention_days=30, diary_retention_days=30)
+        self.now += timedelta(days=1)
+        self.tick()
+        with connect(self.app) as c:
+            self.assertIsNone(c.execute("SELECT content FROM memory_core.conversation_summaries").fetchone()["content"])
+            result = c.execute("""SELECT result FROM memory_core.daily_tasks WHERE bot_id='one' AND task_kind='cleanup'
+                ORDER BY business_date DESC LIMIT 1""").fetchone()["result"]
+            self.assertEqual((result["expired_turns"], result["expired_summaries"], result["expired_diaries"]), (0, 1, 1))
+        self.assertIsNone(self.diaries.get(old.isoformat()))
 
     def test_diary_endpoints_require_admin_csrf_space_and_current_revision(self):
         self.seed()

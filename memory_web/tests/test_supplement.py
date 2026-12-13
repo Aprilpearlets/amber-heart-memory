@@ -172,6 +172,7 @@ class SupplementTests(DatabaseTestCase):
         self.assertEqual(len(self.ordinary_card(current)['drafts']), 1)
 
     def test_expired_turn_is_ineligible_even_before_cleanup(self):
+        SpaceConfiguration(self.owner).set_retention('one', expected_revision=1, conversation_retention_days=30)
         expired = self.seed('过期', NOW - timedelta(days=31))
         newer = self.seed('有效', NOW - timedelta(hours=2))
         data = self.http.get('/api/spaces/one/conversations').json()

@@ -740,6 +740,7 @@ class DailyExtractionTests(DatabaseTestCase):
             self.assertEqual(states, ["rejected", "pending"])
 
     def test_retention_clears_material_copies_but_preserves_approved_card(self):
+        SpaceConfiguration(self.owner).set_retention("one", expected_revision=1, conversation_retention_days=30)
         self.seed()
         self.tick()
         self.advance_to_approval()

@@ -16,7 +16,7 @@ from memory_core.daily.daily_policy import DailySettings
 from memory_core.storage.schema import (DELAYED_APPROVAL_VERSION, ARCHIVE_VERSION, TOPIC_SUMMARY_VERSION,
                                 IMAGE_DESCRIPTION_VERSION, SUMMARY_VERSION, DIARY_VERSION,
                                 RECENT_NOTES_VERSION, CORE_MEMORY_VERSION, IMPORT_VERSION, SUMMARY_PROGRESS_VERSION,
-                                SUMMARY_EDIT_VERSION, SUPPLEMENT_VERSION)
+                                SUMMARY_EDIT_VERSION, SUPPLEMENT_VERSION, INDEPENDENT_RETENTION_VERSION)
 from memory_core.lifecycle.archive_policy import ArchiveSettings, receipt_health
 from memory_core.lifecycle.topic_summaries import retryable_issues, topic_summary_cycle
 from memory_core.cards.drafts import DraftStore, context_for
@@ -26,7 +26,7 @@ from memory_core.cards.supplement_cards import supplementable, supplement_cutoff
 from memory_core.recall.date_period import period_end, period_start
 from memory_core.recall.query import keyword_query
 from memory_core.recall.search_store import SearchStore
-from memory_core.storage.space import read_policy, read_topics
+from memory_core.storage.space import RETENTION_FIELDS, RETENTION_OPTIONS, read_policy, read_topics
 from memory_core.recall.tool_history import ERROR, memory_items, object_value, one_line, result_text, tool_identity
 from .configuration_changes import changes
 from ..version import VERSION
@@ -138,6 +138,8 @@ class Catalog:
                 "core_memory": policy.get("core_memory", ""),
                 "auto_approve_enabled": policy.get("auto_approve_enabled",policy.get("review_mode","auto")=="auto"),
                 "auto_approve_delay_hours": self.approval_policy.delay_hours,
+                **{key: policy.get(key) for key in RETENTION_FIELDS},
+                "retention_options": RETENTION_OPTIONS,
                 "period_notes_enabled": policy.get("period_notes_enabled", True),
                 "sentinel": {"enabled": policy.get("recall_sentinel_enabled", False),
                              "names": policy.get("recall_sentinel_names", "")},
@@ -578,7 +580,12 @@ class Catalog:
         with connect(self.dsn) as c:
             version = c.execute("SELECT version FROM memory_core.installation").fetchone()["version"]
             if version < SUMMARY_VERSION:
-                return dict(items=[], total=0, page=page, size=size)
+                return dict(items=[], total=0, page=page, size=size, summary_retention_days=None)
+            retention = None
+            if version >= INDEPENDENT_RETENTION_VERSION:
+                retention = c.execute(
+                    "SELECT summary_retention_days FROM memory_core.space_policies WHERE bot_id=%s", (space,)
+                ).fetchone()["summary_retention_days"]
             revision = "revision" if version >= SUMMARY_EDIT_VERSION else "NULL AS revision"
             total = c.execute(
                 "SELECT count(*) AS n FROM memory_core.conversation_summaries WHERE bot_id=%s AND merged_into_id IS NULL AND content_deleted_at IS NULL",
@@ -588,10 +595,10 @@ class Catalog:
                 """SELECT id,business_date,level,start_at,end_at,created_at,content_deleted_at,merged_into_id,
                 content,""" + revision + """
                 FROM memory_core.conversation_summaries WHERE bot_id=%s AND merged_into_id IS NULL
-                AND content_deleted_at IS NULL ORDER BY id DESC LIMIT %s OFFSET %s""",
+                AND content_deleted_at IS NULL ORDER BY business_date DESC, id DESC LIMIT %s OFFSET %s""",
                 (space, size, (page - 1) * size),
             ).fetchall()
-        return dict(items=items, total=total, page=page, size=size)
+        return dict(items=items, total=total, page=page, size=size, summary_retention_days=retention)
 
     def summary(self, space, identifier):
         with connect(self.dsn) as c:

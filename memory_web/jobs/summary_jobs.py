@@ -1,7 +1,7 @@
 """Nonblocking per-space scheduling, backed by a cross-worker database lock."""
 
 import asyncio
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timezone
 import logging
 
 import anyio
@@ -11,7 +11,6 @@ from memory_core.storage.clock import business_day_label
 from memory_core.storage.db import connect
 from memory_core.daily.summaries import SummaryStore
 from memory_core.daily.summary_policy import SummarySettings
-from memory_core.conversations.conversations import SUMMARY_RETENTION_DAYS
 from ..models.summary_model import SummaryModel
 
 LOG = logging.getLogger("memory_web.summary")
@@ -96,10 +95,8 @@ class SummaryJobs:
                 requested_day = retry_attempt["business_date"] if retry_attempt else rebuild_day
                 if requested_day is None:
                     return await run_in_threadpool(self._day, store, turn_id)
-                today = business_day_label(datetime.now(timezone.utc), store.settings)
-                if date.fromisoformat(requested_day) >= today - timedelta(days=SUMMARY_RETENTION_DAYS):
-                    return requested_day
-                return None
+                retained = await run_in_threadpool(store.retains_day, requested_day, now=datetime.now(timezone.utc))
+                return requested_day if retained else None
 
             day = await work_day()
             if day is None:

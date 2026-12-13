@@ -101,6 +101,7 @@ class DiaryTests(DatabaseTestCase):
             self.diaries.plan("2026-11-04", now=self.now)["reason"],
             "diary_day_not_finished",
         )
+        SpaceConfiguration(self.owner).set_retention("one", expected_revision=1, conversation_retention_days=30)
         self.seed("2026-10-01")
         self.assertEqual(
             self.diaries.plan("2026-10-01", now=self.now)["reason"], "source_expired"
@@ -203,6 +204,7 @@ class DiaryTests(DatabaseTestCase):
             DailyTasks(self.app, "two").finish(retry, now=self.now)
 
     def test_edit_is_versioned_space_bound_and_survives_retention(self):
+        SpaceConfiguration(self.owner).set_retention("one", expected_revision=1, conversation_retention_days=30)
         self.seed()
         identifier = self.publish()
         saved = self.diaries.edit(identifier, "手动修改的日记", 1, now=self.now)
@@ -212,8 +214,23 @@ class DiaryTests(DatabaseTestCase):
             self.diaries.edit(identifier, "陈旧编辑", 1, now=self.now)
         with self.assertRaises(DiaryConflict):
             DiaryStore(self.app, "two").edit(identifier, "跨空间编辑", 2, now=self.now)
-        self.store.expire(now=self.now + timedelta(days=31))
+        self.assertGreater(self.store.expire(now=self.now + timedelta(days=31)), 0)
         self.assertEqual(self.diaries.get(self.day)["content"], "手动修改的日记")
+
+    def test_diary_expiry_uses_the_business_date_and_keeps_chat(self):
+        self.seed()
+        identifier = self.publish()
+        self.assertEqual(self.diaries.expire_diaries(now=self.now + timedelta(days=400)), 0)
+        SpaceConfiguration(self.owner).set_retention("one", expected_revision=1, diary_retention_days=30)
+        boundary = datetime.fromisoformat("2026-12-04T04:00:00-05:00")
+        self.diaries.edit(identifier, "最近编辑过", 1, now=boundary - timedelta(minutes=1))
+        self.assertEqual(self.diaries.expire_diaries(now=boundary - timedelta(seconds=1)), 0)
+        self.assertEqual(self.diaries.expire_diaries(now=boundary), 1)
+        self.assertEqual(self.diaries.expire_diaries(now=boundary), 0)
+        self.assertIsNone(self.diaries.get(self.day))
+        self.assertEqual(self.diaries.plan(self.day, now=boundary)["reason"], "diary_retention_expired")
+        with connect(self.app) as c:
+            self.assertTrue(c.execute("SELECT bool_and(content_parts IS NOT NULL) AS intact FROM memory_core.conversation_messages").fetchone()["intact"])
 
     def test_recent_three_prefix_changes_only_when_new_diary_is_published(self):
         for day in ("2026-10-31", "2026-11-01", "2026-11-02", self.day):
