@@ -2001,6 +2001,36 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   let summaryState, summaryPoll, displayedAttempt, queuedRetryUntil = 0;
   const currentPage = () => epoch === state.epoch && list.isConnected;
   const distanceFromBottom = () => document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
+  let dateRequest = 0, displayedDateRequest = 0, refreshingDates = false;
+  function updateDateRange(range, request) {
+    // A background refresh can finish after a newer page request.
+    if (request < displayedDateRequest) return;
+    displayedDateRequest = request;
+    if (range) {
+      dateInput.min = range.min;
+      dateInput.max = range.max;
+    } else {
+      dateInput.removeAttribute("min");
+      dateInput.removeAttribute("max");
+    }
+  }
+  async function readHistory(params, current, notifyAuth = current) {
+    const request = ++dateRequest;
+    const page = await api(historyPath(params), {notifyAuth});
+    if (current()) updateDateRange(page.date_range, request);
+    return page;
+  }
+  async function refreshDates() {
+    if (!currentPage() || document.hidden || refreshingDates) return;
+    refreshingDates = true;
+    try {
+      await readHistory({dates_only: true}, currentPage, () => false);
+    } catch {
+      // Keep the last known range while the connection is unavailable.
+    } finally {
+      refreshingDates = false;
+    }
+  }
   function renderSummaryState({keepBottom = false} = {}) {
     const atBottom = keepBottom && !anchor && distanceFromBottom() <= 2;
     const attempt = summaryState?.attempt;
@@ -2162,33 +2192,56 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     actionMenu.hidden = toggle.hidden;
     if (actionMenu.hidden) closeMenu();
     jumpBar.hidden = Boolean(mode) || !anchor;
+  }
+  function preserveSelectionScroll(changeMode) {
+    const atLatestBottom = cursors.after == null && distanceFromBottom() <= 2;
+    const headerBottom = pageHead.getBoundingClientRect().bottom;
+    const turn = atLatestBottom ? null : $$(".conversation-turn", list).find(item => {
+      const {top, bottom} = item.getBoundingClientRect();
+      return bottom > headerBottom + 1 && top < window.innerHeight;
+    });
+    const offset = turn ? turn.getBoundingClientRect().top - headerBottom : 0;
+    changeMode();
+    if (atLatestBottom) {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    } else if (turn) {
+      const bounds = turn.getBoundingClientRect();
+      // Keep the turn visible even if wider text in the normal view makes it shorter.
+      const targetOffset = Math.max(offset, Math.min(0, 20 - bounds.height));
+      const shift = bounds.top - pageHead.getBoundingClientRect().bottom - targetOffset;
+      if (shift) window.scrollBy(0, shift);
+    }
     updateLatest();
   }
   function enterMode(nextMode) {
     closeMenu();
     keepView();
-    mode = nextMode;
-    updateActions();
-    main.classList.add("conversation-selecting");
-    remove.classList.toggle("is-delete", mode === "delete");
-    bar.hidden = false;
-    updateCount();
-    updateChecks();
+    preserveSelectionScroll(() => {
+      mode = nextMode;
+      main.classList.add("conversation-selecting");
+      remove.classList.toggle("is-delete", mode === "delete");
+      bar.hidden = false;
+      updateCount();
+      updateChecks();
+      updateActions();
+    });
   }
   toggle.onclick = () => enterMode("delete");
   supplementToggle.onclick = () => enterMode("supplement");
   function leaveMode({focus = true} = {}) {
     const previous = mode;
-    mode = null;
-    batch = null;
-    outcome = null;
-    saveBatch();
-    selected.clear();
-    updateChecks();
-    updateCount();
-    bar.hidden = true;
-    main.classList.remove("conversation-selecting");
-    updateActions();
+    preserveSelectionScroll(() => {
+      mode = null;
+      batch = null;
+      outcome = null;
+      saveBatch();
+      selected.clear();
+      updateChecks();
+      updateCount();
+      bar.hidden = true;
+      main.classList.remove("conversation-selecting");
+      updateActions();
+    });
     if (focus && previous) menuButton.focus({preventScroll: true});
   }
   cancel.onclick = () => leaveMode();
@@ -2256,11 +2309,15 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     timelineResize.disconnect();
     window.removeEventListener("scroll", updateLatest);
     window.removeEventListener("resize", updateLatest);
+    document.removeEventListener("visibilitychange", refreshDates);
+    clearInterval(dateRefreshTimer);
   });
   timelineResize.observe(main);
   timelineResize.observe(main.parentElement);
   window.addEventListener("scroll", updateLatest, {passive: true});
   window.addEventListener("resize", updateLatest);
+  document.addEventListener("visibilitychange", refreshDates);
+  const dateRefreshTimer = setInterval(refreshDates, 30_000);
 
   const paging = new Set();
   let timelineRevision = 0, moving = false;
@@ -2323,7 +2380,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
       marker.textContent = direction === "before" ? "正在读取更早的对话…" : "正在读取更新的对话…";
     });
     try {
-      const page = await api(historyPath({[direction]: cursor}), {notifyAuth: current});
+      const page = await readHistory({[direction]: cursor}, current);
       if (!current()) return;
       const next = direction === "before" ? page.has_more && page.next_before : page.has_newer && page.next_after;
       preserveScroll(direction, () => {
@@ -2379,14 +2436,14 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     paging.clear();
     toggle.disabled = supplementToggle.disabled = latest.disabled = true;
     try {
-      let page = await api(historyPath(params), {notifyAuth: current});
+      let page = await readHistory(params, current);
       if (!current()) return;
       if (params.date && !page.anchor) {
         if (!fallbackLatest) {
           message("这一天及之后没有聊天记录。");
           return;
         }
-        page = await api(historyPath(), {notifyAuth: current});
+        page = await readHistory({}, current);
         if (!current()) return;
       }
       renderTimeline(page, params.date);
@@ -2406,8 +2463,9 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   dateAction.onpointerdown = dateInput.onfocus = keepView;
   dateInput.onchange = () => {
     const date = dateInput.value;
+    const valid = dateInput.validity.valid;
     dateInput.value = "";
-    if (date && !mode) void moveTimeline({date});
+    if (date && valid && !mode) void moveTimeline({date});
   };
   latest.onclick = () => {
     if (!currentPage() || mode || moving) return;
@@ -2420,6 +2478,7 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
     window.scrollTo({top: document.documentElement.scrollHeight, behavior: reducedMotion ? "instant" : "smooth"});
     updateLatest();
   };
+  updateDateRange(data.date_range, 0);
   renderTimeline(data);
   void refreshSummaryStatus();
   if (canSupplement) {

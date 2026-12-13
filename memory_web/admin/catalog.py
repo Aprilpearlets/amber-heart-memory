@@ -414,16 +414,23 @@ class Catalog:
         card["source"] = store.source_references([identifier]).get(identifier)
         return card
 
-    def conversations(self, space, before, size, *, after=None, at=None, day=None, now=None):
+    def conversations(self, space, before, size, *, after=None, at=None, day=None, dates_only=False, now=None):
         visible = "FROM memory_core.conversation_turns WHERE bot_id=%s AND history_state='current' AND content_deleted_at IS NULL"
-        empty = dict(items=[], total=0, has_more=False, next_before=None,
+        empty = dict(items=[], total=0, date_range=None, has_more=False, next_before=None,
                      has_newer=False, next_after=None, anchor=None, size=size)
         with connect(self.dsn) as c:
             c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             if not c.execute(
                 "SELECT to_regclass('memory_core.conversation_turns') AS value"
             ).fetchone()["value"]:
-                return empty
+                return {"date_range": None} if dates_only else empty
+            bounds = c.execute(
+                "SELECT left(min(created_at),10) AS min, left(max(created_at),10) AS max " + visible,
+                (space,),
+            ).fetchone()
+            empty["date_range"] = bounds if bounds["min"] is not None else None
+            if dates_only:
+                return {"date_range": empty["date_range"]}
             # total keeps counting every current turn (the overview uses it to
             # tell whether a chat app ever connected); the list hides turns
             # whose content was already removed by retention cleanup.
@@ -543,8 +550,8 @@ class Catalog:
             turn["messages"] = [m for m in messages if m["turn_id"] == turn["id"]]
             turn["requests"] = [r for r in requests if r["turn_id"] == turn["id"]]
             turn["tool_calls"] = tools_by_turn[turn["id"]]
-        return dict(items=turns, total=total, has_more=has_more, next_before=next_before,
-                    has_newer=has_newer, next_after=next_after, anchor=anchor, size=size)
+        return dict(empty, items=turns, total=total, has_more=has_more, next_before=next_before,
+                    has_newer=has_newer, next_after=next_after, anchor=anchor)
 
     def recall_health(self, space):
         """Recall steps that keep failing for a reason the user can fix.

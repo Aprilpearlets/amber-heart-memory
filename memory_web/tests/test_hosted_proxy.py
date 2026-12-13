@@ -712,6 +712,8 @@ class HostedProxyTests(DatabaseTestCase):
         self.assertEqual(positions(newer), [newest])
         self.assertEqual((older["has_more"], older["has_newer"]), (False, True))
         self.assertEqual((newer["has_more"], newer["has_newer"]), (True, False))
+        for window in (middle, older, newer, page(date="2026-08-10")):
+            self.assertEqual(window["date_range"], {"min": "2026-08-01", "max": "2026-08-09"})
         self.assertEqual(positions(page(after=first, size=1)), [early])
         self.assertTrue(page(after=first, size=1)["has_newer"])
         self.assertIsNone(page(date="2026-08-10")["anchor"])
@@ -720,6 +722,45 @@ class HostedProxyTests(DatabaseTestCase):
             self.assertEqual(self.http.get(listing, params=params).status_code, 404)
         for params in ({"date": "2026-02-30"}, {"before": early, "after": later}, {"at": 2**63}):
             self.assertEqual(self.http.get(listing, params=params).status_code, 422)
+
+    def test_conversation_date_range_tracks_visible_versions_and_deletions(self):
+        self.login()
+        listing = "/api/spaces/one/conversations"
+        body = dict(model="synthetic-model", messages=[dict(role="user", content="合成对话")])
+
+        def add(store, stamp, intent):
+            now = datetime.fromisoformat(stamp + "+08:00")
+            turn = store.begin(body, intent, now=now)
+            store.finish(turn, content="合成回复", finish_reason="stop", now=now)
+            return turn["turn_id"]
+
+        def assert_range(expected):
+            refreshed = self.http.get(listing, params={"dates_only": "true"})
+            self.assertEqual(refreshed.status_code, 200, refreshed.text)
+            self.assertEqual(refreshed.json(), {"date_range": expected})
+            page = self.http.get(listing, params={"size": 1})
+            self.assertEqual(page.status_code, 200, page.text)
+            self.assertEqual(page.json()["date_range"], expected)
+
+        add(ConversationStore(self.app, "two"), "2026-08-20T10:00:00", {"operation": "new"})
+        assert_range(None)
+        old = add(self.store, "2026-08-01T10:00:00", {"operation": "new"})
+        assert_range({"min": "2026-08-01", "max": "2026-08-01"})
+        recent = add(self.store, "2026-08-09T01:00:00", {"operation": "new"})
+        assert_range({"min": "2026-08-01", "max": "2026-08-09"})
+
+        now = datetime.fromisoformat("2026-08-10T01:00:00+08:00")
+        candidate = self.store.begin(body, {"operation": "regenerate", "target_turn_id": recent}, now=now)
+        assert_range({"min": "2026-08-01", "max": "2026-08-09"})
+        self.store.finish(candidate, content="重生成的回复", finish_reason="stop", now=now)
+        assert_range({"min": "2026-08-01", "max": "2026-08-10"})
+        self.store.delete_positions([old], now=now)
+        assert_range({"min": "2026-08-10", "max": "2026-08-10"})
+        self.store.delete_positions([recent], now=now)
+        assert_range(None)
+
+        invalid = self.http.get(listing, params={"dates_only": "true", "at": recent})
+        self.assertEqual(invalid.status_code, 422)
 
     def test_client_history_after_deleting_middle_latest_and_regenerating(self):
         prefix = []

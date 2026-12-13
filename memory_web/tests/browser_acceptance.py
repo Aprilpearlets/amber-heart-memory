@@ -369,6 +369,7 @@ def conversation_scrollback(page):
     """History pages backward and can return to the newest turn after a date jump."""
     def turn(position, day):
         when = f"{day}T10:{position:02d}:00+08:00"
+        reply = "这段合成文字用来检查勾选时聊天换行后的位置。" * 8 if position <= 13 else "合成回复\n" * 3
         return dict(id=position, position_id=position, business_date=day, created_at=when,
                     generation_state="complete", content_deleted_at=None, recall_count=0,
                     summary_ids=None, history_omitted=None, requests=[], tool_calls=[], messages=[
@@ -376,7 +377,7 @@ def conversation_scrollback(page):
                              content_state="complete", occurred_at=when, display_text=f"合成第{position}轮"),
                         dict(id=position * 2 + 1, turn_id=position, request_id=position, event_index=1,
                              role="assistant", content_state="complete", occurred_at=when,
-                             display_text="合成回复\n" * 3)])
+                             display_text=reply)])
     newest = [turn(p, "2026-11-14" if p <= 13 else "2026-11-16") for p in range(11, 31)]
     older = [turn(p, "2026-11-13" if p <= 7 else "2026-11-14") for p in range(6, 11)]
     older[-1]["summarized"] = True
@@ -485,16 +486,26 @@ def conversation_scrollback(page):
     assert button_box["width"] == button_box["height"] == 40
     assert nav_box["y"] - (button_box["y"] + button_box["height"]) >= 8
     menu = page.get_by_role("button", name="更多操作", exact=True)
-    for action in ("补记", "删除"):
+    cancel_selection = page.locator(".conversation-delete-bar").get_by_role("button", name="取消", exact=True)
+
+    def enter_selection(action):
         menu.click()
         page.locator(".conversation-menu").get_by_role("button", name=action, exact=True).click()
+
+    for action in ("补记", "删除"):
+        enter_selection(action)
         expect(back_to_latest).to_be_hidden()
-        page.locator(".conversation-delete-bar").get_by_role("button", name="取消", exact=True).click()
+        cancel_selection.click()
         expect(back_to_latest).to_be_visible()
     back_to_latest.click()
     page.wait_for_function(at_bottom)
     expect(back_to_latest).to_be_hidden()
     expect(page.locator(".conversation-turn")).to_have_count(25)
+    for action in ("补记", "删除"):
+        enter_selection(action)
+        page.wait_for_function(at_bottom)
+        cancel_selection.click()
+        page.wait_for_function(at_bottom)
 
     date_input = page.locator(".conversation-date input")
     jump_status = page.locator(".conversation-jump-status")
@@ -502,6 +513,25 @@ def conversation_scrollback(page):
     date_input.fill("2026-11-15")
     expect(page).to_have_url(ORIGIN + "/conversations?at=14")
     expect(jump_status).to_have_text("这天没有聊天，已跳到 2026年11月16日。")
+    expect(page.locator(".conversation-turn")).to_have_count(25)
+    visible_turn = """() => {
+        const edge = document.querySelector('.pagehead').getBoundingClientRect().bottom;
+        for (const turn of document.querySelectorAll('.conversation-turn')) {
+            const {top, bottom} = turn.getBoundingClientRect();
+            if (bottom > edge + 1 && top < innerHeight) return [turn.dataset.position, top - edge];
+        }
+    }"""
+    position, offset = page.evaluate(visible_turn)
+    assert position == "14"
+    for action in ("补记", "删除"):
+        enter_selection(action)
+        expect(jump_status).to_be_hidden()
+        selected_position, selected_offset = page.evaluate(visible_turn)
+        assert selected_position == position and abs(selected_offset - offset) <= 2
+        cancel_selection.click()
+        expect(jump_status).to_be_visible()
+        restored_position, restored_offset = page.evaluate(visible_turn)
+        assert restored_position == position and abs(restored_offset - offset) <= 2
     expect(back_to_latest).to_be_visible()
     back_to_latest.click()
     expect(page).to_have_url(ORIGIN + "/conversations")

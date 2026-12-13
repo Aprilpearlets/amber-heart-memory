@@ -647,16 +647,18 @@ def create_app(
         space: str, before: ConversationPosition = None, size: Size = 20,
         after: ConversationPosition = None, at: ConversationPosition = None,
         day: Annotated[str | None, Query(alias="date")] = None,
+        dates_only: bool = False,
     ):
         require_space(space)
-        if sum(value is not None for value in (before, after, at, day)) > 1:
+        if sum(value is not None for value in (before, after, at, day)) + dates_only > 1:
             raise HTTPException(422, "请选择一种聊天记录定位方式")
         if day is not None:
             try:
                 iso_date(day)
             except ContractError:
                 raise HTTPException(422, "日期无效，请重新选择") from None
-        result = catalog.conversations(space, before, size, after=after, at=at, day=day, now=daily.clock())
+        result = catalog.conversations(space, before, size, after=after, at=at, day=day,
+                                       dates_only=dates_only, now=daily.clock())
         if at is not None and result["anchor"] is None:
             raise HTTPException(404, "这轮聊天已不在记录中")
         return result
