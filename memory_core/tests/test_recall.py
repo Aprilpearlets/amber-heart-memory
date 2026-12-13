@@ -522,6 +522,24 @@ class RecallUnitTests(unittest.TestCase):
         for kwargs in ({'full_list_enabled':'true'},{'evidence_max_children':True}):
             with self.assertRaises(ValueError):RecallSettings(**kwargs)
 
+    def test_graph_entity_seed_threshold_uses_embedding_model_and_optional_override(self):
+        threshold_key = 'MEMORY_GRAPH_ENTITY_SEED_MIN_SIMILARITY'
+        for model, expected in (
+            ('google/gemini-embedding-2', 0.6119),
+            ('gemini-embedding-2', 0.6119),
+            ('Pro/BAAI/bge-m3', 0.4467),
+            ('openai/text-embedding-3-small', 0.30),
+            ('unknown-embedding-model', 0.30),
+        ):
+            with self.subTest(model=model):
+                settings = RecallSettings.from_env({'MEMORY_EMBEDDING_MODEL': model, threshold_key: ' '})
+                self.assertEqual(settings.graph_entity_seed_min_similarity, expected)
+        self.assertEqual(RecallSettings.from_env({threshold_key: '0'}, embedding_model='BAAI/bge-m3')
+                         .graph_entity_seed_min_similarity, 0.0)
+        for invalid in ('word', 'nan', 'inf', '-1.01', '1.01'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, threshold_key):
+                RecallSettings.from_env({threshold_key: invalid})
+
     def test_documented_defaults_match_program_and_example_has_no_overrides(self):
         root=Path(__file__).resolve().parents[1]
         readme=(root/'README.md').read_text()

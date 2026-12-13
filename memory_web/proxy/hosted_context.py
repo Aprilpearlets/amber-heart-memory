@@ -59,7 +59,9 @@ class HostedContext:
         self.settings = settings
         self.models = models or MissingRecallModels()
         self.sentinel_role, self.transport = sentinel_role, transport
-        self.recall_settings = RecallSettings.from_env()
+        self.recall_settings = RecallSettings.from_env(
+            embedding_model=settings.recall_models.embedding.model or "",
+        )
         self.summary_settings = SummarySettings.from_env()
         self.daily_settings = DailySettings.from_env()
         self.recall_workers = None

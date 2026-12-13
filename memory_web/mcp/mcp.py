@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from memory_core.recall.memory_query import MemoryQueryService, MemoryQueryStore
+from memory_core.recall.recall_config import RecallSettings
 from memory_core.bookmarks.bookmarks import BookmarkStore
 from memory_core.storage.schema import RECENT_NOTES_VERSION
 from ..admin.access_keys import InvalidAccessKey, KeyConfigurationError
@@ -58,12 +59,13 @@ class SpaceAuthorization:
 def attach_mcp(app, settings, keys, *, models=None):
     server = Server('amber-heart', version='5B')
     models = models or MissingRecallModels()
+    recall_settings = RecallSettings.from_env(embedding_model=settings.recall_models.embedding.model or "")
 
     def query_service():
         # SDK request context is local to this HTTP request, including when
         # tools/list and parallel calls use different space credentials.
         space = server.request_context.request.state.memory_space
-        return MemoryQueryService(MemoryQueryStore(settings.dsn, space), models)
+        return MemoryQueryService(MemoryQueryStore(settings.dsn, space), models, recall_settings)
 
     @server.list_tools()
     async def list_tools():

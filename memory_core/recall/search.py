@@ -146,8 +146,10 @@ class ThreeRouteSearch:
         rows = [] if keyword_terms == [] else self.store.search_keywords(text, **self.route_options)
         blocked = set(self.policy['blocked_seed_entity_ids'])
         entities, topics = [], []
+        threshold = self.settings.graph_entity_seed_min_similarity
         debug = {'keyword_query': text, 'keyword_terms': terms, 'keyword_entity_ids': [],
                  'keyword_topic_ids': [], 'vector_entity_ids': [],
+                 'vector_entity_min_similarity': threshold,
                  'entity_name_only_enabled': self.settings.graph_entity_name_only_enabled,
                  'keyword_entity_ids_before_filter': list(dict.fromkeys(
                      r['matched_entity_id'] for r in rows if r['matched_entity_id'] and r['matched_entity_id'] not in blocked))}
@@ -174,7 +176,7 @@ class ThreeRouteSearch:
                 topics.append(tid)
                 debug['keyword_topic_ids'].append(tid)
         for row in self.store.search_entities(vector, limit=10):
-            if row['similarity'] >= 0.30 and row['id'] not in entities and row['id'] not in blocked:
+            if row['similarity'] >= threshold and row['id'] not in entities and row['id'] not in blocked:
                 entities.append(row['id'])
                 debug['vector_entity_ids'].append(row['id'])
         if self.settings.graph_entity_name_only_enabled:

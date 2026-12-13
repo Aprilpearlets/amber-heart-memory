@@ -150,7 +150,7 @@ python3 -m memory_core.storage.space --space example-space \
 
 `RecallService(SearchStore(dsn, space), settings=None)` 绑定受信任服务端已经授权的空间，默认设置直接构造 `RecallSettings()`；`RecallService.from_env(space)` 才显式读取召回环境项。没有隐式 `.env` 加载，没有用另一份配置把 false 改回 true。
 
-默认值唯一维护在 [recall/recall_config.py](recall/recall_config.py) 的 `RecallSettings` 字段中；下面的说明表由测试与程序核对。环境项缺省时直接使用该定义，整数格式错误回到对应默认值，负数按 0（关闭附文）处理。可离线查询，不需数据库或模型凭据：
+基础默认值维护在 [recall/recall_config.py](recall/recall_config.py) 的 `RecallSettings` 字段中。整数格式错误回到对应默认值，负数按 0（关闭附文）处理。可离线查询，无需数据库或模型凭据：
 
 ```bash
 python3 -m memory_core.recall.recall --show-defaults
@@ -168,9 +168,12 @@ python3 -m memory_core.recall.recall --show-defaults
 | `MEMORY_RERANK_EVIDENCE_MAX_SUMMARY_CHARS` | 120 |
 | `MEMORY_RERANK_EVIDENCE_MAX_TOTAL_CHARS` | 480 |
 | `MEMORY_GRAPH_ENABLED` | true |
+| `MEMORY_GRAPH_ENTITY_SEED_MIN_SIMILARITY` | 0.3 |
+
+图谱实体向量起点门槛随 `MEMORY_EMBEDDING_MODEL` 选择。环境项 `MEMORY_GRAPH_ENTITY_SEED_MIN_SIMILARITY` 缺省或留空时使用模型默认值，填写 -1 到 1 之间的数字可覆盖。沿用已有嵌入模型的安装升级后会自动应用相应门槛，已有向量可直接使用。
 
 - 哨兵关闭或回退时，向量和专用排序使用当前原话，关键词使用条件清洗和本地 jieba 最多六词。哨兵返回关键词时，用完整词条在 BM25 倒排表取卡和图起点，跳过条件清洗。有改写时，向量用检索句，两级精排同时收到检索句和原话。纯称呼跳过关键词检索，向量仍用原话。
-- 每路 30，合并最多 30；各路按最大原分归一化，权重关键词 0.25、向量 0.35、图 0.30，二/三路命中分别加 0.06/0.10。记忆向量不设 0.30 阈值；0.30 仅用于实体向量起点，实体和主题种子各最多十个。
+- 每路 30，合并最多 30；各路按最大原分归一化，权重关键词 0.25、向量 0.35、图 0.30，二/三路命中分别加 0.06/0.10。相似度门槛只用于图谱的实体向量起点，实体和主题起点各最多十个。
 - 图路实体直连每起点按日期取五条，分数 `min(1,1/ln(关联数+1))`；主题直连 0.85。关系来源每起点/类型五条、去重后全局十条，0.75；一跳 0.60。关系来源与一跳有不同的通用类型集合，唯一 SQL 定义在迁移 006。空间、归档、卡片种类先过滤，再截断配额。
 - 每轮固定配置修订，读取、图起点校验和最终输出均检查；期间配置改变要求重试，不混合两版规则。查询不写业务数据。关键词失败保留向量/图路；嵌入失败保留关键词。诊断标明失败步骤及异常类型，不带供应商原始异常正文。
 - 同一有效父总结只命中一张子卡时保留原卡，两张及以上换为父总结，继承最高粗排分。已归档卡和已归档总结的来源退出自动召回；父总结因其他原因不可用时保留子卡。主题总结生成与审核见下文。

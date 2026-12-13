@@ -4,6 +4,12 @@ from dataclasses import asdict, dataclass, field, fields
 import os
 
 
+_ENTITY_SEED_THRESHOLDS = {
+    "gemini-embedding-2": 0.6119,
+    "bge-m3": 0.4467,
+}
+
+
 @dataclass(frozen=True)
 class RecallSettings:
     full_list_enabled: bool = field(default=True, metadata={"env": "MEMORY_RERANK_FULL_LIST_ENABLED"})
@@ -16,6 +22,9 @@ class RecallSettings:
     evidence_max_summary_chars: int = field(default=120, metadata={"env": "MEMORY_RERANK_EVIDENCE_MAX_SUMMARY_CHARS"})
     evidence_max_total_chars: int = field(default=480, metadata={"env": "MEMORY_RERANK_EVIDENCE_MAX_TOTAL_CHARS"})
     graph_enabled: bool = field(default=True, metadata={"env": "MEMORY_GRAPH_ENABLED"})
+    graph_entity_seed_min_similarity: float = field(
+        default=0.30, metadata={"env": "MEMORY_GRAPH_ENTITY_SEED_MIN_SIMILARITY"}
+    )
 
     def __post_init__(self):
         for item in fields(self):
@@ -24,17 +33,32 @@ class RecallSettings:
                 raise ValueError("召回开关必须是布尔值")
             if item.type is int and (type(value) is not int or value < 0):
                 raise ValueError("命中依据上限必须是非负整数")
+            if item.type is float and (type(value) not in (int, float) or not -1 <= value <= 1):
+                raise ValueError(f"{item.metadata['env']} 必须是 -1 到 1 之间的数字")
 
     @classmethod
-    def from_env(cls, environ=None):
+    def from_env(cls, environ=None, *, embedding_model=None):
         environ = os.environ if environ is None else environ
-        values = {}
+        if embedding_model is None:
+            embedding_model = environ.get("MEMORY_EMBEDDING_MODEL", "")
+        model_name = embedding_model.strip().casefold().rsplit("/", 1)[-1]
+        values = {
+            "graph_entity_seed_min_similarity": _ENTITY_SEED_THRESHOLDS.get(
+                model_name, cls.graph_entity_seed_min_similarity
+            )
+        }
         for item in fields(cls):
             raw = environ.get(item.metadata["env"])
             if raw is None:
                 continue
             if item.type is bool:
                 values[item.name] = raw.strip().lower() in {"1", "true", "yes", "on"}
+            elif item.type is float:
+                if raw.strip():
+                    try:
+                        values[item.name] = float(raw)
+                    except ValueError:
+                        raise ValueError(f"{item.metadata['env']} 必须是 -1 到 1 之间的数字") from None
             else:
                 try:
                     values[item.name] = max(0, int(raw))
