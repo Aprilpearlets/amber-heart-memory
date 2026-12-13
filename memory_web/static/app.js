@@ -1796,7 +1796,15 @@ async function conversationsPage(main, epoch, read, keepView, openSupplement) {
         const snapshot = result.recall_snapshot || {};
         const receipt = result.requests.find((r) => String(r.id) === detail.dataset.request)?.usage_receipt || {};
         const problems = recallProblems(snapshot.errors);
-        target.innerHTML = `<p class="meta">${esc(snapshot.status === "timeout" && snapshot.cards?.length ? "召回超时，已用来得及找到的记忆" : recallStatus[snapshot.status] || "未记录召回")}</p>${problems ? `<p class="meta recall-problems">${problems}</p>` : ""}${(snapshot.cards || []).map((card) => `<div class="recalled-card"><h3>${esc(card.title || "未命名卡片")}<span class="receipt-label">${receiptLabel(receipt, card.memory_id)}</span></h3><p>${esc(card.content)}</p></div>`).join("") || '<p class="muted">本轮没有注入卡片。</p>'}`;
+        const cards = (snapshot.cards || []).map((card) => {
+          const sources = (card.attached_children || []).map((child) => {
+            const label = `附带来源 M-${child.memory_id} · ${child.title || "未命名卡片"}`;
+            const date = child.source_date ? `<time datetime="${esc(child.source_date)}">${esc(child.source_date)}</time>` : "";
+            return `<details class="recalled-source"><summary>${esc(label)}${date}</summary><p>${esc(child.content)}</p></details>`;
+          }).join("");
+          return `<div class="recalled-card"><h3>${esc(card.title || "未命名卡片")}<span class="receipt-label">${receiptLabel(receipt, card.memory_id)}</span></h3><p>${esc(card.content)}</p>${sources}</div>`;
+        }).join("");
+        target.innerHTML = `<p class="meta">${esc(snapshot.status === "timeout" && snapshot.cards?.length ? "召回超时，已用来得及找到的记忆" : recallStatus[snapshot.status] || "未记录召回")}</p>${problems ? `<p class="meta recall-problems">${problems}</p>` : ""}${cards || '<p class="muted">本轮没有注入卡片。</p>'}`;
         wireGo(target);
         detail.dataset.loaded = "1";
       } catch (error) {

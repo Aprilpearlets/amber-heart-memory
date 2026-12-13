@@ -378,7 +378,7 @@ button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding:
 .conversation-heading > span:first-child { color: var(--ink); font-weight: 500; }
 .conversation-body { padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px 12px 12px 4px; background: var(--card); }
 .conversation-message.user .conversation-body { border-color: transparent; border-radius: 12px 12px 4px 12px; background: var(--rose); }
-.conversation-body, .recalled-card > p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.conversation-body, .recalled-card > p, .recalled-source > p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .conversation-tool { padding: 2px 0 2px 10px; border-left: 2px solid var(--line); color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .conversation-state { color: var(--error); font-size: 11px; }
 .conversation-recall { margin-top: 6px; font-size: 11px; }
@@ -386,7 +386,10 @@ button.conversation-summary-failed { min-width: 28px; min-height: 28px; padding:
 .recall-detail { padding: 10px 0; }
 .recalled-card { border-top: 1px solid var(--line); padding: 10px 0; margin-top: 8px; }
 .recalled-card h3 { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
-.recalled-card > p { margin-top: 6px; font-size: 12px; }
+.recalled-card > p, .recalled-source > p { margin-top: 6px; font-size: 12px; }
+.recalled-source { margin-top: 6px; padding-left: 8px; border-left: 1px solid var(--line); }
+.recalled-source > summary { cursor: pointer; color: var(--muted); overflow-wrap: anywhere; }
+.recalled-source time { margin-left: 8px; white-space: nowrap; }
 .receipt-label { color: var(--muted); font-size: 10px; font-weight: 400; white-space: nowrap; }
 
 #summary-library { margin: 4px 0 14px; }
