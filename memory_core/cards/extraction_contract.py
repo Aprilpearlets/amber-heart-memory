@@ -193,7 +193,7 @@ def narrative(value, segments, *, edited=False):
     return result
 
 
-def selection_result(raw, segments):
+def selection_result(raw, segments, *, selected_segment_ids=None):
     value = json_object(raw)
     keys(value, ('memories', 'skipped_reason'), 'selection')
     if not isinstance(value['memories'], list):
@@ -203,7 +203,12 @@ def selection_result(raw, segments):
             raise ContractError('unexpected_skip_reason')
     else:
         text(value['skipped_reason'], 'skipped_reason')
-    return [narrative(item, segments) for item in value['memories']], value['skipped_reason']
+    candidates = [narrative(item, segments) for item in value['memories']]
+    if selected_segment_ids is not None:
+        selected = set(selected_segment_ids)
+        if any(not any(item['segment_id'] in selected for item in card['evidence']) for card in candidates):
+            raise ContractError('supplement_evidence_required')
+    return candidates, value['skipped_reason']
 
 
 def structure(value, context, *, partial_date=False):
@@ -299,12 +304,14 @@ def with_card_body_rules(directory, template):
 
 
 def render_prompt(stage, context, material):
-    if stage not in ('selection','structure','memory_structure'):
+    if stage not in ('selection','supplement_selection','structure','memory_structure'):
         raise ValueError('unknown_prompt_stage')
-    if stage == 'selection':
+    if stage in ('selection', 'supplement_selection'):
         token = '{{SOURCE_MATERIAL_JSON}}'
         directory = Path(__file__).parent.parent / 'prompts'
-        template = with_card_body_rules(directory, (directory / 'selection.md').read_text(encoding='utf-8'))
+        template = (directory / f'{stage}.md').read_text(encoding='utf-8')
+        output = (directory / 'selection_output.md').read_text(encoding='utf-8').rstrip('\n')
+        template = with_card_body_rules(directory, template.replace('{{SELECTION_OUTPUT}}', output))
     else:
         token = '{{CARD_JSON}}'
         template = structure_template('memory' if stage == 'memory_structure' else 'chat')

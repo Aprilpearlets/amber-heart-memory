@@ -1,7 +1,7 @@
 import {coreMemoryPage, memosPage} from "./memos.js?v=41";
 import {importsPage} from "./imports.js?v=80";
 import {readPersonaFile} from "./persona-file.js?v=1";
-import {MANUAL} from "./manual.js?v=3";
+import {MANUAL} from "./manual.js?v=4";
 import {modelSettingsPage} from "./model-settings.js?v=14";
 
 const basePath = new URL(import.meta.url).pathname.replace(
@@ -599,7 +599,7 @@ function shell() {
     ? `<a class="back-arrow" href="${pageURL(parent)}" data-go="${parent}" aria-label="返回${title(parent)}">‹</a>`
     : "";
   const action = page === "conversations"
-    ? '<button type="button" class="quiet conversation-delete-toggle" hidden>删除</button>' : "";
+    ? '<div class="conversation-actions"><button type="button" class="quiet conversation-supplement-toggle" hidden>补记</button><button type="button" class="quiet conversation-delete-toggle" hidden>删除</button></div>' : "";
   root.innerHTML = `<div class="shell" data-current-page="${page}"><header class="topbar"><a class="brand" href="${appPath("/overview")}">${brandHTML()}</a><nav aria-label="功能页"></nav></header><header class="pagehead"><p class="eyebrow">${esc(eyebrow)}</p><div class="heading-row">${back}<h1 id="page-title">${esc(heading)}</h1>${action}</div></header><main id="main" aria-labelledby="page-title"></main><footer>Amber Heart · 琥珀之心${state.fixed ? " · 当前使用固定假响应，仅供合成材料验收" : ""}</footer></div>`;
   renderNavigation();
   wireGo($(".pagehead"));
@@ -654,8 +654,9 @@ async function navigate(page, push = true) {
   if (push && (page === "settings" || FROM_SETTINGS.includes(page))) window.scrollTo(0, 0);
   let main = $("#main");
   if (state.space && page !== "overview") void refreshBadge(main.parentElement);
-  const view = {filter: state.filter, topic: state.memoryTopic};
+  const view = {filter: state.filter, topic: state.memoryTopic, supplement: state.openSupplement};
   state.memoryTopic = null;
+  state.openSupplement = false;
   const variant = page === "review" ? view.filter : page === "memories" ? view.topic : null;
   const key = page === "review" ? `${page}:${variant}` : variant ? "memories:topic" : page;
   const entry = pageCache.get(key);
@@ -733,7 +734,7 @@ function renderPage(main, page, epoch, view, read, fresh, keepView = () => {}) {
     case "overview": return overviewPage(main, epoch, read, fresh);
     case "review": return draftsPage(main, epoch, view.filter, read, fresh);
     case "memories": return memoryCardsPage(main, epoch, view, read, fresh);
-    case "conversations": return conversationsPage(main, epoch, read, keepView);
+    case "conversations": return conversationsPage(main, epoch, read, keepView, view.supplement);
     case "diaries": return diariesPage(main, epoch, read);
     case "summaries": return summariesPage(main, epoch, read);
     case "imports": return importsPage(main, deps);
@@ -1082,7 +1083,9 @@ async function draftsPage(main, epoch, filter, read, fresh) {
   const empty = rejected
     ? '<p class="empty">没有被拒绝的草稿。</p>'
     : '<p class="empty">草稿都审完了。<br>新的草稿会在这里等你。</p>';
-  main.innerHTML = `${rejected ? '<div class="subhead"><h2>已拒绝的草稿</h2><button type="button" class="quiet" id="back-pending">← 回到待审核</button></div>' : ""}<div class="review-stack"><section class="reader" aria-label="草稿列表"></section>${rejected ? "" : '<button type="button" class="quiet rejected-link" id="show-rejected">查看已拒绝的草稿</button>'}</div>`;
+  const supplement = !rejected && state.contract.conversation_supplements
+    ? `<p class="meta review-supplement">有想记住却没整理到的？<a href="${pageURL("conversations")}?supplement=1">去记录页补记</a></p>` : "";
+  main.innerHTML = `${rejected ? '<div class="subhead"><h2>已拒绝的草稿</h2><button type="button" class="quiet" id="back-pending">← 回到待审核</button></div>' : ""}<div class="review-stack"><section class="reader" aria-label="草稿列表"></section>${rejected ? "" : '<button type="button" class="quiet rejected-link" id="show-rejected">查看已拒绝的草稿</button>'}${supplement}</div>`;
   const switchTo = async (filter) => {
     if (!await allowLeave()) return;
     state.filter = filter;
@@ -1090,6 +1093,13 @@ async function draftsPage(main, epoch, filter, read, fresh) {
   };
   $("#show-rejected")?.addEventListener("click", () => switchTo("rejected"));
   $("#back-pending")?.addEventListener("click", () => switchTo("pending"));
+  $(".review-supplement a", main)?.addEventListener("click", async (event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (!await allowLeave()) return;
+    state.openSupplement = true;
+    navigate("conversations");
+  });
   const reader = $(".reader", main);
   if (!data.items.length) { reader.innerHTML = empty; return; }
   const loads = data.items.map(item => {
@@ -1278,7 +1288,7 @@ function renderDraft(reader, data, reloadCard, removeCard, replaceCard) {
       "这张草稿还在整理中，还没分好主题。可以等整理完再审，也可以现在选好主题直接收录。",
     structure_failed: structureFailure(draft.error_code) + "。可以重新整理，也可以选好主题后直接收录。",
   };
-  reader.innerHTML = `<article class="draft-card" data-draft-id="${draft.id}"><header class="draft-head"><span class="meta">${esc(date)}${status ? " · " + esc(status) : ""}</span>${writable && !source.deleted_at ? '<span class="edit-hint">点击空白处可编辑</span>' : ""}</header>${policyChanged && writable ? `<aside class="configuration-warning" role="alert"><h3>生成这张草稿后，设置有改动</h3><ul>${data.configuration_changes.map((change) => `<li>${esc(change)}</li>`).join("")}</ul><p>看一眼正文中的名字和人物指代是否准确，再确认收录。</p></aside>` : ""}${data.manual_review && writable ? '<p class="hint">这张到了自动收录的时间，但生成后设置或原对话有改动，所以没有自动收录。看一眼没问题，点收录就行。</p>' : ""}${!complete && writable ? `<p class="hint">${unfinished[draft.status] || unfinished.structure_failed}</p>` : ""}${source.deleted_at ? '<p class="hint">原对话已删除，这张草稿不能再修改或收录。</p>' : ""}${source.material_kind === "memory" ? importOriginalHTML({text: source.segments?.[0]?.text, deleted_at: source.deleted_at}) : ""}${draft.error_code === "import_approval_failed" && writable ? '<p class="hint">导入时收录未完成，可以核对后手动收录。</p>' : ""}<form class="draft-form"><div class="readfield title"><label class="fieldcaption" for="draft-title-${draft.id}">标题</label><textarea id="draft-title-${draft.id}" name="title" rows="1" required>${esc(p.title)}</textarea></div><div class="readfield body"><label class="fieldcaption" for="draft-content-${draft.id}"><span>正文</span><span class="wordcount">${p.content.length} 字</span></label><textarea id="draft-content-${draft.id}" name="content" rows="1" required>${esc(p.content)}</textarea></div><div class="readfield summary"><label class="fieldcaption" for="draft-summary-${draft.id}">摘要</label><textarea id="draft-summary-${draft.id}" name="summary" rows="1" required>${esc(p.summary)}</textarea></div><div class="draft-props"><div class="prop"><div class="prop-head"><span class="prop-label" id="topic-label-${draft.id}">主题</span><label class="check milestone"><input type="checkbox" name="is_milestone" ${p.is_milestone ? "checked" : ""}>里程碑</label></div><div class="topic-picks" role="group" aria-labelledby="topic-label-${draft.id}"></div></div></div>${writable ? saveStatusHTML() : ""}<p class="error draft-error" role="alert"></p><button type="button" class="quiet reload-draft" hidden>读取最新版本</button><p class="draft-result" role="status"></p><div class="actions">${draft.status === "structure_failed" && writable ? '<button type="button" class="quiet restructure-draft">重新整理</button>' : ""}<button type="button" class="danger reject-draft">拒绝</button><span class="approval-area">${policyChanged && writable ? '<span class="approval-note">将按新设置收录</span>' : ""}<span class="approval-buttons"><button type="submit" class="primary approve-draft">确认收录</button></span></span></div></form></article>`;
+  reader.innerHTML = `<article class="draft-card" data-draft-id="${draft.id}"><header class="draft-head"><span class="meta">${esc(date)}${status ? " · " + esc(status) : ""}${source.supplement ? '<span class="tag">补记</span>' : ""}</span>${writable && !source.deleted_at ? '<span class="edit-hint">点击空白处可编辑</span>' : ""}</header>${policyChanged && writable ? `<aside class="configuration-warning" role="alert"><h3>生成这张草稿后，设置有改动</h3><ul>${data.configuration_changes.map((change) => `<li>${esc(change)}</li>`).join("")}</ul><p>看一眼正文中的名字和人物指代是否准确，再确认收录。</p></aside>` : ""}${data.manual_review && writable ? '<p class="hint">这张到了自动收录的时间，但生成后设置或原对话有改动，所以没有自动收录。看一眼没问题，点收录就行。</p>' : ""}${!complete && writable ? `<p class="hint">${unfinished[draft.status] || unfinished.structure_failed}</p>` : ""}${source.deleted_at ? '<p class="hint">原对话已删除，这张草稿不能再修改或收录。</p>' : ""}${source.material_kind === "memory" ? importOriginalHTML({text: source.segments?.[0]?.text, deleted_at: source.deleted_at}) : ""}${draft.error_code === "import_approval_failed" && writable ? '<p class="hint">导入时收录未完成，可以核对后手动收录。</p>' : ""}<form class="draft-form"><div class="readfield title"><label class="fieldcaption" for="draft-title-${draft.id}">标题</label><textarea id="draft-title-${draft.id}" name="title" rows="1" required>${esc(p.title)}</textarea></div><div class="readfield body"><label class="fieldcaption" for="draft-content-${draft.id}"><span>正文</span><span class="wordcount">${p.content.length} 字</span></label><textarea id="draft-content-${draft.id}" name="content" rows="1" required>${esc(p.content)}</textarea></div><div class="readfield summary"><label class="fieldcaption" for="draft-summary-${draft.id}">摘要</label><textarea id="draft-summary-${draft.id}" name="summary" rows="1" required>${esc(p.summary)}</textarea></div><div class="draft-props"><div class="prop"><div class="prop-head"><span class="prop-label" id="topic-label-${draft.id}">主题</span><label class="check milestone"><input type="checkbox" name="is_milestone" ${p.is_milestone ? "checked" : ""}>里程碑</label></div><div class="topic-picks" role="group" aria-labelledby="topic-label-${draft.id}"></div></div></div>${writable ? saveStatusHTML() : ""}<p class="error draft-error" role="alert"></p><button type="button" class="quiet reload-draft" hidden>读取最新版本</button><p class="draft-result" role="status"></p><div class="actions">${draft.status === "structure_failed" && writable ? '<button type="button" class="quiet restructure-draft">重新整理</button>' : ""}<button type="button" class="danger reject-draft">拒绝</button><span class="approval-area">${policyChanged && writable ? '<span class="approval-note">将按新设置收录</span>' : ""}<span class="approval-buttons"><button type="submit" class="primary approve-draft">确认收录</button></span></span></div></form></article>`;
   const form = $(".draft-form", reader);
   const reload = $(".reload-draft", form);
   const rejectable = REVIEWABLE.includes(draft.status);
@@ -1697,11 +1707,13 @@ function recallProblems(errors) {
     return `<span>${esc(text)}${recallAdvice(step)}</span>`;
   }).join("；");
 }
-async function conversationsPage(main, epoch, read, keepView) {
+async function conversationsPage(main, epoch, read, keepView, openSupplement) {
   const status = {failed: "上游失败 · 未获回应", incomplete: "未完成", generating: "正在回复", waiting_tools: "等待工具"};
   const recallStatus = {ok: "召回完成", empty: "未召回卡片", failed: "召回失败，本轮未注入记忆", timeout: "召回超时，本轮未注入记忆", degraded: "部分检索没完成，已用找到的记忆", skipped_image: "纯图片消息，跳过召回", expired: "原文已删除", not_run: "未记录召回"};
   const toggle = $(".conversation-delete-toggle");
+  const supplementToggle = $(".conversation-supplement-toggle");
   toggle.hidden = true;
+  supplementToggle.hidden = true;
   function tokenUsageHTML(requests) {
     const isCount = value => Number.isSafeInteger(value) && value >= 0;
     const usage = requests.map(request => request.usage);
@@ -1755,7 +1767,7 @@ async function conversationsPage(main, epoch, read, keepView) {
     }
     events.sort((a, b) => a.index - b.index);
     const active = ["pending", "generating"].includes(turn.generation_state);
-    const select = `<button type="button" class="conversation-select" data-position="${turn.position_id}" aria-label="选择聊天轮次 ${turn.position_id}" aria-pressed="false"${active ? " disabled" : ""}></button>`;
+    const select = `<button type="button" class="conversation-select" data-position="${turn.position_id}" data-turn-id="${turn.id}" data-can-delete="${!active}" data-can-supplement="${Boolean(turn.supplementable)}" aria-label="选择聊天轮次 ${turn.position_id}" aria-pressed="false"${active ? " disabled" : ""}></button>`;
     const turnStatus = turn.generation_state === "incomplete" && incompleteMessage ? "" : status[turn.generation_state];
     return `<article class="conversation-turn" data-turn="${turn.id}" data-business-day="${esc(turn.business_date)}" data-summarized="${Boolean(turn.summarized)}">${select}${turn.history_omitted?.turns ? `<p class="conversation-state history-omitted">本轮省略了较早的 ${turn.history_omitted.turns} 轮原话（${turn.history_omitted.messages} 条），已告诉 TA。</p>` : ""}${events.map(event => event.html).join("")}${turnStatus ? `<p class="conversation-state">${turnStatus}</p>` : ""}</article>`;
   }
@@ -1794,12 +1806,10 @@ async function conversationsPage(main, epoch, read, keepView) {
   }
   const data = await read(url("/conversations"));
   if (epoch !== state.epoch) return;
-  if (!data.items.length) {
-    main.innerHTML = '<div class="conversation-list"><p class="empty">还没有对话。连接聊天应用后，经过代理的对话会留在这里。</p></div>';
-    return;
-  }
+  const timeline = data.items.length ? daysHTML(data.items)
+    : '<p class="empty">还没有对话。连接聊天应用后，经过代理的对话会留在这里。</p>';
   // Like a chat window: open at the newest turn, load older turns when the reader scrolls up.
-  main.innerHTML = `<p class="conversation-more meta" role="status"></p><div class="conversation-list">${daysHTML(data.items)}</div><div class="conversation-delete-bar" role="group" aria-label="所选聊天轮次" hidden><button type="button" class="danger conversation-delete-confirm" disabled>删除 0 轮</button><button type="button" class="quiet conversation-delete-cancel">取消</button></div>`;
+  main.innerHTML = `<p class="conversation-more meta" role="status"></p><div class="conversation-list">${timeline}</div><div class="conversation-delete-bar" role="group" aria-label="所选聊天轮次" hidden><span class="conversation-supplement-status meta" role="status" hidden></span><button type="button" class="danger conversation-delete-confirm" disabled>删除 0 轮</button><a class="conversation-supplement-review" href="${pageURL("review")}" hidden>去待审核</a><button type="button" class="quiet conversation-delete-cancel">取消</button></div>`;
   const list = $(".conversation-list", main), more = $(".conversation-more", main);
   function updateSummaryBoundaries() {
     $$(".conversation-summary-boundary", list).forEach(marker => marker.remove());
@@ -1886,27 +1896,131 @@ async function conversationsPage(main, epoch, read, keepView) {
   void refreshSummaryStatus();
   const bar = $(".conversation-delete-bar", main);
   const remove = $(".conversation-delete-confirm", bar);
+  const cancel = $(".conversation-delete-cancel", bar);
+  const supplementStatus = $(".conversation-supplement-status", bar);
+  const review = $(".conversation-supplement-review", bar);
   const selected = new Set();
+  const supplementPath = url("/conversations/supplements");
+  const supplementStorage = `amber-supplement:${state.space}`;
+  let mode, batch, outcome;
+  const buttonId = button => Number(mode === "supplement" ? button.dataset.turnId : button.dataset.position);
+  function saveBatch() {
+    try {
+      if (batch) sessionStorage.setItem(supplementStorage, JSON.stringify(batch));
+      else sessionStorage.removeItem(supplementStorage);
+    } catch { /* The active page can still track the request. */ }
+  }
+  function updateChecks() {
+    $$(".conversation-select", list).forEach(button => {
+      button.disabled = mode === "supplement"
+        ? button.dataset.canSupplement !== "true" || !!outcome
+        : button.dataset.canDelete !== "true";
+      button.setAttribute("aria-pressed", String(selected.has(buttonId(button))));
+    });
+  }
   const updateCount = () => {
-    remove.textContent = `删除 ${selected.size} 轮`;
+    const status = outcome?.status;
+    const completed = outcome?.has_cards ? "已加入待审核" : "所选轮次没有整理成记忆卡";
+    const skippedReasons = outcome?.skipped_reasons?.join("；");
+    const statusText = {
+      running: "正在补记…", failed: outcome?.reason, complete: completed,
+    };
+    remove.textContent = status === "failed" ? "重试" : `${mode === "supplement" ? "补记" : "删除"} ${selected.size} 轮`;
     remove.disabled = !selected.size;
+    remove.hidden = status === "running" || status === "complete";
+    cancel.hidden = status === "running";
+    cancel.textContent = status === "complete" ? "关闭" : "取消";
+    supplementStatus.hidden = !status;
+    supplementStatus.textContent = [statusText[status], skippedReasons].filter(Boolean).join("。");
+    supplementStatus.classList.toggle("error", status === "failed");
+    review.hidden = status !== "complete" || !outcome.has_cards;
   };
-  toggle.hidden = false;
-  toggle.onclick = () => {
+  function showOutcome(next) {
+    if (!currentPage()) return;
+    outcome = next;
+    if (outcome.batch_id && batch.batch_id !== outcome.batch_id) {
+      batch.batch_id = outcome.batch_id;
+      saveBatch();
+    }
+    if (outcome.status === "complete") {
+      batch = null;
+      saveBatch();
+      invalidatePageData(supplementPath);
+      void refreshBadge(main.parentElement);
+    }
+    updateCount();
+    updateChecks();
+    if (outcome.status === "running") setTimeout(pollSupplement, 1500);
+  }
+  async function pollSupplement() {
+    if (!currentPage() || !batch) return;
+    try {
+      showOutcome(await api(`${supplementPath}/${batch.batch_id}`, {notifyAuth: currentPage}));
+    } catch (error) {
+      showOutcome({status: "failed", reason: error.message});
+    }
+  }
+  async function submitSupplement() {
+    if (outcome?.status === "running") return;
+    batch ||= {batch_id: uuidV4().replaceAll("-", ""), turn_ids: [...selected]};
+    saveBatch();
+    outcome = {status: "running"};
+    updateCount();
+    updateChecks();
+    try {
+      showOutcome(await api(supplementPath, {method: "POST", body: batch, notifyAuth: currentPage}));
+    } catch (error) {
+      showOutcome({status: "failed", reason: error.message});
+    }
+  }
+  review.onclick = async event => {
+    event.preventDefault();
+    if (!await allowLeave()) return;
+    state.filter = "pending";
+    navigate("review");
+  };
+  const canSupplement = state.contract.conversation_supplements;
+  toggle.hidden = !data.items.length;
+  supplementToggle.hidden = !canSupplement || !data.items.length;
+  function enterMode(nextMode) {
     keepView();
+    mode = nextMode;
     toggle.hidden = true;
+    supplementToggle.hidden = true;
     main.classList.add("conversation-selecting");
+    remove.classList.toggle("danger", mode === "delete");
     bar.hidden = false;
-  };
-  $(".conversation-delete-cancel", bar).onclick = () => {
+    updateCount();
+    updateChecks();
+  }
+  toggle.onclick = () => enterMode("delete");
+  supplementToggle.onclick = () => enterMode("supplement");
+  cancel.onclick = () => {
+    const previous = mode;
+    mode = null;
+    batch = null;
+    outcome = null;
+    saveBatch();
     selected.clear();
-    $$(".conversation-select[aria-pressed=true]", list).forEach(button => button.setAttribute("aria-pressed", "false"));
+    updateChecks();
     updateCount();
     bar.hidden = true;
     main.classList.remove("conversation-selecting");
-    toggle.hidden = false;
-    toggle.focus({preventScroll: true});
+    toggle.hidden = !data.items.length;
+    supplementToggle.hidden = !canSupplement || !data.items.length;
+    (previous === "supplement" ? supplementToggle : toggle).focus({preventScroll: true});
   };
+  if (canSupplement) {
+    try { batch = JSON.parse(sessionStorage.getItem(supplementStorage)); } catch { /* No previous request. */ }
+    if (batch) {
+      batch.turn_ids.forEach(id => selected.add(id));
+      outcome = {status: "running"};
+      enterMode("supplement");
+      void pollSupplement();
+    } else if (openSupplement) {
+      enterMode("supplement");
+    }
+  }
   list.addEventListener("click", (event) => {
     if (bar.hidden) return;
     // While selecting, tapping anywhere on a round toggles it, except its own links and expanders.
@@ -1915,13 +2029,17 @@ async function conversationsPage(main, epoch, read, keepView) {
     if (!event.target.closest(".conversation-select") && event.target.closest("a, summary, details, button, input, textarea")) return;
     const button = $(".conversation-select", turn);
     if (!button || button.disabled) return;
-    const position = Number(button.dataset.position);
+    const position = buttonId(button);
     if (selected.has(position)) selected.delete(position);
     else selected.add(position);
     button.setAttribute("aria-pressed", String(selected.has(position)));
     updateCount();
   });
   remove.onclick = () => {
+    if (mode === "supplement") {
+      void submitSupplement();
+      return;
+    }
     if ($("#delete-conversations-dialog")) return;
     const positions = [...selected];
     const [dialog, close] = popupDialog("delete-conversations-dialog", () => {});
@@ -1971,6 +2089,7 @@ async function conversationsPage(main, epoch, read, keepView) {
         last.remove();
       }
       list.prepend(batch.content);
+      if (mode) updateChecks();
       renderSummaryState();
       before = older.has_more ? older.next_before : null;
       more.textContent = "";
@@ -2772,6 +2891,7 @@ async function start() {
     state.space =
       state.spaces.find((s) => s.id === saved)?.id || state.spaces[0]?.id || "";
     const page = pageFromPath();
+    state.openSupplement = page === "conversations" && new URLSearchParams(location.search).get("supplement") === "1";
     const currentURL = location.pathname + (pagePath() === "/settings" ? location.search : "");
     if (currentURL !== pageURL(page)) history.replaceState({}, "", pageURL(page));
     await navigate(page, false);

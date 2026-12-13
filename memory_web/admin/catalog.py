@@ -15,11 +15,12 @@ from memory_core.daily.daily_policy import DailySettings
 from memory_core.storage.schema import (DELAYED_APPROVAL_VERSION, ARCHIVE_VERSION, TOPIC_SUMMARY_VERSION,
                                 IMAGE_DESCRIPTION_VERSION, SUMMARY_VERSION, DIARY_VERSION,
                                 RECENT_NOTES_VERSION, CORE_MEMORY_VERSION, IMPORT_VERSION, SUMMARY_PROGRESS_VERSION,
-                                SUMMARY_EDIT_VERSION)
+                                SUMMARY_EDIT_VERSION, SUPPLEMENT_VERSION)
 from memory_core.lifecycle.archive_policy import ArchiveSettings, receipt_health
 from memory_core.cards.drafts import DraftStore, context_for
 from memory_core.imports.imports import direct_import_draft_filter
 from memory_core.cards.daily_cards import extraction_counts
+from memory_core.cards.supplement_cards import supplementable, supplement_cutoff
 from memory_core.recall.date_period import period_end, period_start
 from memory_core.recall.query import keyword_query
 from memory_core.recall.search_store import SearchStore
@@ -399,7 +400,7 @@ class Catalog:
         card["source"] = store.source_references([identifier]).get(identifier)
         return card
 
-    def conversations(self, space, before, size):
+    def conversations(self, space, before, size, *, now=None):
         with connect(self.dsn) as c:
             if not c.execute(
                 "SELECT to_regclass('memory_core.conversation_turns') AS value"
@@ -413,6 +414,8 @@ class Catalog:
                 (space,),
             ).fetchone()["n"]
             version = c.execute("SELECT version FROM memory_core.installation").fetchone()["version"]
+            can_supplement = version >= SUPPLEMENT_VERSION and now is not None
+            cutoff = supplement_cutoff(now, read_policy(c, space)['conversation_retention_days']) if can_supplement else None
             summary_field = "summary_progress" if version >= SUMMARY_PROGRESS_VERSION else "NULL AS summary_progress"
             turns = c.execute(
                 """SELECT id,position_id,business_date,created_at,generation_state,content_deleted_at,
@@ -470,6 +473,8 @@ class Catalog:
         for message in messages:
             message["display_text"]=parts_text(message["content_parts"],message.pop("image_descriptions"))
         for turn in turns:
+            if can_supplement:
+                turn['supplementable'] = supplementable(turn, cutoff)
             turn["summarized"] = turn["id"] in summarized
             turn["messages"] = [m for m in messages if m["turn_id"] == turn["id"]]
             turn["requests"] = [r for r in requests if r["turn_id"] == turn["id"]]

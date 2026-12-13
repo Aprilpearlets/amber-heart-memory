@@ -1,6 +1,6 @@
 """Supported storage versions; migrations are ordered and immutable once applied."""
 
-LATEST_VERSION = 35
+LATEST_VERSION = 36
 GRAPH_VERSION = 3
 DRAFT_VERSION = 4
 REVIEW_VERSION = 5
@@ -34,6 +34,7 @@ OPERIT_IMPORT_VERSION = 32
 DRAFT_POLICY_ALIGNMENT_VERSION = 33
 SUMMARY_PROGRESS_VERSION = 34
 SUMMARY_EDIT_VERSION = 35
+SUPPLEMENT_VERSION = 36
 SUPPORTED_VERSIONS = frozenset(range(1, LATEST_VERSION + 1))
 
 MIGRATION_FILES = {
@@ -71,4 +72,5 @@ MIGRATION_FILES = {
     33: "033_align_unfinished_policy_revisions.sql",
     34: "034_summary_progress.sql",
     35: "035_summary_revision.sql",
+    36: "036_conversation_supplements.sql",
 }

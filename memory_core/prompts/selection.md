@@ -20,16 +20,7 @@ importance 用 1～10 的整数评分，只输出达到输入 minimum_importance
 
 不为密码、密钥、验证码、证件号、银行卡号等凭证信息生成卡片。任何输出字段，包括证据和 skipped_reason，都不得复述凭证值或可识别片段。
 
-三、成文与证据
-
-{{CARD_BODY_RULES}}
-
-每卡 evidence 是支撑核心内容的短原文对象数组，每项只有 segment_id 和 quote。segment_id 必须来自输入；quote 必须是对应段落中逐字连续的一段，不拼接、不改写、不伪造，也不复制整段聊天。正文是整理后的叙述，不能冒充逐字原文。
-
-四、输出
-
-只返回一个合法 JSON 对象，不输出 Markdown、解释或思考：
-{"memories":[{"title":"标题","content":"正文","summary":"一两句话","importance":7,"evidence":[{"segment_id":"输入段落编号","quote":"对应原文短片段"}]}],"skipped_reason":null}
+{{SELECTION_OUTPUT}}
 
 每卡只含 title、content、summary、importance、evidence。没有值得留下的内容时返回 {"memories":[],"skipped_reason":"简短原因"}，不返回空文本或“无”，也不造卡凑数。不输出实体、关系、经历层或数据库操作；这些留给第二步或程序。
 

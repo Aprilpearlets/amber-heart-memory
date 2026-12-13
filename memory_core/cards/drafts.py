@@ -19,7 +19,7 @@ from .extraction_contract import (ContractError, CredentialContent, ENTITY_TYPES
     RELATION_TYPES, check_credentials, identifier, material_input, narrative, render_prompt,
     selection_result, structure, json_object, text)
 from .graph_store import GraphStore
-from ..storage.schema import DRAFT_VERSION, TOPIC_DETAILS_VERSION, DELAYED_APPROVAL_VERSION, IMPORT_VERSION, KELIVO_IMPORT_VERSION, STRUCTURE_CLAIM_VERSION
+from ..storage.schema import DRAFT_VERSION, TOPIC_DETAILS_VERSION, DELAYED_APPROVAL_VERSION, IMPORT_VERSION, KELIVO_IMPORT_VERSION, STRUCTURE_CLAIM_VERSION, SUPPLEMENT_VERSION
 from ..storage.space import RevisionConflict, read_policy, read_topics
 
 
@@ -138,6 +138,7 @@ class DraftStore(GraphStore):
         business_date=None,
         message_business_dates=None,
         material_kind='chat',
+        supplement=None,
         connection=None
     ):
         source_key, request_key = text(source_key, 'source_key'), text(request_key, 'request_key')
@@ -157,7 +158,12 @@ class DraftStore(GraphStore):
             partial_date=material_kind == 'memory',
         )
         check_credentials([source_key, request_key])
-        digest = hashlib.sha256(json.dumps([day,source_kind,segments], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        material_input_key = [day, source_kind, segments]
+        if supplement is not None:
+            if self.schema_version < SUPPLEMENT_VERSION or material_kind != 'chat':
+                raise ValueError('补记需要使用支持补记的聊天材料')
+            material_input_key.append(supplement)
+        digest = hashlib.sha256(json.dumps(material_input_key, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         with (
             nullcontext(connection) if connection is not None else connect(self.dsn)
         ) as connection:
@@ -180,6 +186,10 @@ class DraftStore(GraphStore):
                 columns += ',material_kind'
                 placeholders += ',%s'
                 params += (material_kind,)
+            if supplement is not None:
+                columns += ',supplement'
+                placeholders += ',%s'
+                params += (Jsonb(supplement),)
             material = connection.execute(f'''INSERT INTO memory_core.source_materials ({columns})
                 VALUES ({placeholders}) RETURNING id''', params).fetchone()
             return connection.execute('''INSERT INTO memory_core.material_extractions(bot_id,material_id,request_key,policy_revision)
@@ -210,8 +220,14 @@ class DraftStore(GraphStore):
             source = self._source(connection, extraction['material_id'])
             if source['deleted_at']:
                 raise MaterialExpired('原文已删除')
-            return render_prompt('selection', context, dict(business_date=source['business_date'], timezone=self.settings.timezone,
-                day_start_hour=self.settings.day_start_hour, segments=source['segments']))
+            material = dict(business_date=source['business_date'], timezone=self.settings.timezone,
+                day_start_hour=self.settings.day_start_hour, segments=source['segments'])
+            if supplement := source.get('supplement'):
+                material['selected_segment_ids'] = supplement['segment_ids']
+                context.pop('minimum_importance')
+                context.pop('daily_limit')
+                return render_prompt('supplement_selection', context, material)
+            return render_prompt('selection', context, material)
 
     def structure_prompt(self, draft_id):
         with connect(self.dsn) as connection:
@@ -263,35 +279,43 @@ class DraftStore(GraphStore):
         if extraction['policy_revision'] != context['policy_revision']:
             raise ExtractionConfigurationChanged('配置已改变，需要明确复核后重试')
         if extraction['status'] in ('pending','failed'):
+            supplement = source.get('supplement')
+            selected_ids = supplement['segment_ids'] if supplement else None
             try:
                 candidates, reason = self._model_call(selector, self.selection_prompt(extraction_id),
-                    lambda raw: selection_result(raw,source['segments']), retry_transient_http=retry_rate_limit)
+                    lambda raw: selection_result(raw,source['segments'],selected_segment_ids=selected_ids),
+                    retry_transient_http=retry_rate_limit)
             except (MaterialExpired, RevisionConflict):
                 raise
             except Exception as exc:
-                self._selection_error(extraction, exc)
+                self._selection_error(extraction, exc, supplement=bool(supplement))
                 return self.extraction(extraction_id)
             with connect(self.dsn) as connection:
                 current = context_for(connection, self.space_id)
                 if current['policy_revision'] != context['policy_revision']:
                     raise ExtractionConfigurationChanged('模型返回时配置已改变')
-                # Serialize the shared daily budget; model calls happen outside it.
-                connection.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('quota:'+self.space_id+':'+source['business_date'],))
+                if not supplement:
+                    # Serialize the shared daily budget; model calls happen outside it.
+                    connection.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('quota:'+self.space_id+':'+source['business_date'],))
                 original = self._source(connection, source['id'], lock=True)
                 if original['deleted_at']:
                     raise MaterialExpired('原文已删除')
                 actual = self._extraction(connection, extraction_id, lock=True)
                 if actual['version'] != extraction['version']:
                     raise RevisionConflict('抽取请求已被其他任务处理，请重新读取')
-                used = self.daily_candidate_count(connection, source['business_date'])
-                available = max(0,current['daily_limit']-used)
-                selected = [c for c in candidates if c['importance']>=current['minimum_importance']][:available]
+                selected = candidates
+                if not supplement:
+                    used = self.daily_candidate_count(connection, source['business_date'])
+                    available = max(0,current['daily_limit']-used)
+                    selected = [c for c in candidates if c['importance']>=current['minimum_importance']][:available]
+                    if not selected and not reason:
+                        reason = 'daily_limit_reached' if not available else 'below_importance_threshold'
                 for ordinal, candidate in enumerate(selected):
                     connection.execute('''INSERT INTO memory_core.pending_memories
                         (bot_id,extraction_id,ordinal,business_date,policy_revision,narrative)
                         VALUES (%s,%s,%s,%s,%s,%s)''', (self.space_id,extraction_id,ordinal,source['business_date'],current['policy_revision'],Jsonb(candidate)))
                 capture_policy(connection,self.space_id,extraction_id=extraction_id)
-                reason = None if selected else (reason or ('daily_limit_reached' if not available else 'below_importance_threshold'))
+                reason = None if selected else reason
                 connection.execute('''UPDATE memory_core.material_extractions SET status=%s,version=version+1,error_code=NULL,skipped_reason=%s,
                     updated_at=memory_core.format_timestamp(CURRENT_TIMESTAMP) WHERE id=%s AND bot_id=%s''', ('selected' if selected else 'complete',reason,extraction_id,self.space_id))
         futures = [
@@ -347,20 +371,22 @@ class DraftStore(GraphStore):
         if self.schema_version < IMPORT_VERSION:
             rows=connection.execute('SELECT business_date,count(*) AS n FROM memory_core.pending_memories WHERE bot_id=%s AND business_date=ANY(%s) GROUP BY business_date', (self.space_id,days)).fetchall()
             return {row['business_date']:row['n'] for row in rows}
+        regular_only = ' AND s.supplement IS NULL' if self.schema_version >= SUPPLEMENT_VERSION else ''
         rows=connection.execute('''SELECT p.business_date,count(*) AS n FROM memory_core.pending_memories p
             JOIN memory_core.material_extractions e ON (e.id,e.bot_id)=(p.extraction_id,p.bot_id)
             JOIN memory_core.source_materials s ON (s.id,s.bot_id)=(e.material_id,e.bot_id)
-            WHERE p.bot_id=%s AND p.business_date=ANY(%s) AND s.material_kind='chat' GROUP BY p.business_date''',
+            WHERE p.bot_id=%s AND p.business_date=ANY(%s) AND s.material_kind='chat' ''' + regular_only + ' GROUP BY p.business_date',
             (self.space_id,days)).fetchall()
         return {row['business_date']:row['n'] for row in rows}
 
-    def _selection_error(self, previous, error):
+    def _selection_error(self, previous, error, *, supplement=False):
         with connect(self.dsn) as connection:
             if read_policy(connection, self.space_id)['revision'] != previous['policy_revision']:
                 raise ExtractionConfigurationChanged('模型返回时配置已改变')
+            code = structure_error(error).removeprefix('structure:') if supplement else type(error).__name__
             connection.execute('''UPDATE memory_core.material_extractions SET status='failed',error_code=%s,version=version+1,
                 updated_at=memory_core.format_timestamp(CURRENT_TIMESTAMP) WHERE id=%s AND bot_id=%s AND version=%s''',
-                ('selection:'+type(error).__name__,previous['id'],self.space_id,previous['version']))
+                ('selection:'+code,previous['id'],self.space_id,previous['version']))
 
     def _require_structure_claims(self):
         if self.schema_version < STRUCTURE_CLAIM_VERSION:

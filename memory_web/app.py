@@ -44,6 +44,7 @@ from memory_core.storage.schema import (
     IMPORT_VERSION,
     SUMMARY_EDIT_VERSION,
     SUMMARY_VERSION,
+    SUPPLEMENT_VERSION,
 )
 from memory_core.storage.config import Settings as CoreSettings
 from memory_core.daily.diaries import DiaryConflict, DiaryStore
@@ -70,6 +71,7 @@ from .proxy.proxy import attach_proxy
 from .hooks import EVENTS as HOOK_EVENTS, attach_hooks
 from .mcp.mcp import attach_mcp
 from .jobs.daily_jobs import DailyJobs
+from .jobs.supplement_jobs import SupplementJobs
 from .models.diary_model import DiaryModel
 from .models.extraction_model import ExtractionModel
 from .models.image_model import ImageModel
@@ -162,6 +164,14 @@ class RevisionedTextPatch(Body):
 
 class DeleteConversations(Body):
     position_ids: list[Annotated[StrictInt, Field(gt=0, lt=2**63)]] = Field(min_length=1)
+
+
+SupplementBatch = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+
+
+class SupplementConversations(Body):
+    batch_id: SupplementBatch
+    turn_ids: list[Annotated[StrictInt, Field(gt=0, lt=2**63)]] = Field(min_length=1)
 
 
 class RetrySummary(Body):
@@ -276,6 +286,7 @@ def create_app(
         extraction_enabled=installed["version"] >= DAILY_EXTRACTION_VERSION,
     )
     app.state.daily = daily
+    supplements = SupplementJobs(settings, daily.extraction_models, daily.clock)
     original_lifespan = app.router.lifespan_context
 
     @asynccontextmanager
@@ -290,6 +301,7 @@ def create_app(
                 yield
             finally:
                 await daily.stop()
+                await supplements.stop()
 
     app.router.lifespan_context = daily_lifespan
     attach_mcp(app, settings, keys, models=recall_models or embedder or providers)
@@ -492,6 +504,7 @@ def create_app(
             entity_subtypes=ENTITY_SUBTYPES,
             relation_types=RELATION_TYPES,
             topic_presets=topic_presets(),
+            conversation_supplements=version >= SUPPLEMENT_VERSION,
         )
 
     @app.get("/api/spaces")
@@ -589,7 +602,29 @@ def create_app(
     @app.get("/api/spaces/{space}/conversations")
     def conversations(space: str, before: Before = None, size: Size = 20):
         require_space(space)
-        return catalog.conversations(space, before, size)
+        return catalog.conversations(space, before, size, now=daily.clock())
+
+    @app.post("/api/spaces/{space}/conversations/supplements")
+    async def start_supplement(space: str, body: SupplementConversations):
+        await run_in_threadpool(require_space, space)
+        if version < SUPPLEMENT_VERSION:
+            raise HTTPException(409, '请先升级记忆核心以使用补记')
+        if not daily.extraction_models.configured:
+            raise HTTPException(409, '请先在模型配置里设置记忆卡岗位')
+        try:
+            return await supplements.start(space, body.batch_id, body.turn_ids)
+        except ConversationConflict as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @app.get("/api/spaces/{space}/conversations/supplements/{batch_id}")
+    async def supplement_status(space: str, batch_id: SupplementBatch):
+        await run_in_threadpool(require_space, space)
+        if version < SUPPLEMENT_VERSION:
+            raise HTTPException(409, '请先升级记忆核心以使用补记')
+        status = await supplements.status(space, batch_id)
+        if status is None:
+            raise HTTPException(404, '没有找到这次补记，可以重试')
+        return status
 
     @app.get("/api/spaces/{space}/recall-health")
     def recall_health(space: str):
