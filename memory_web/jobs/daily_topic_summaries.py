@@ -26,12 +26,15 @@ class DailyTopicSummaries:
         store = await run_in_threadpool(TopicSummaryStore,self.settings.dsn,task['bot_id'])
         await run_in_threadpool(store.recover,task,now=self.clock())
         plans = await run_in_threadpool(store.plans,task['business_date'],now=self.clock())
-        if any(p['state']=='overflow' for p in plans):
-            raise TopicGenerationFailed('topic_summary_window_overflow')
-        failed_windows = 0
+        window_issues = []
         failure_record_lost = False
         for plan in plans:
-            if plan['state']!='ready':
+            if plan['state']=='waiting':
+                continue
+            window = dict(topic=plan['topic']['name'], start_month=plan['start_month'], end_month=plan['end_month'])
+            if plan['state']=='overflow':
+                window_issues.append(dict(window, kind='overflow', card_count=len(plan['cards']),
+                    max_cards=store.summary_policy.maximum_cards))
                 continue
             batch = None
             try:
@@ -53,8 +56,8 @@ class DailyTopicSummaries:
                             raise
                 await run_in_threadpool(store.publish,task,batch['id'],parsed,now=self.clock())
             except Exception as exc:
-                failed_windows += 1
                 code = getattr(exc,'code',None) or 'topic_summary_generation_failed'
+                window_issues.append(dict(window, kind='failed', code=code))
                 LOG.warning("topic_summary window failed space=%s topic=%s start=%s end=%s code=%s",
                     task['bot_id'], plan['topic']['id'], plan['start_month'], plan['end_month'], code)
                 if batch is not None:
@@ -66,6 +69,7 @@ class DailyTopicSummaries:
                             batch['id'], type(error).__name__)
         if failure_record_lost:
             # Recover any surviving generating reservations on the same cycle.
+            await run_in_threadpool(tasks.progress,task,dict(window_issues=window_issues))
             raise TopicGenerationFailed('topic_summary_failure_record_failed')
         # Re-read all batches from this cycle, including ones finished before a retry.
         def counts():
@@ -77,5 +81,6 @@ class DailyTopicSummaries:
                     (task['bot_id'],task['business_date'])).fetchone()
         result = await run_in_threadpool(counts)
         result['waiting_windows'] = sum(p['state']=='waiting' for p in plans)
-        result['failed_windows'] = failed_windows
+        result['failed_windows'] = sum(issue['kind']=='failed' for issue in window_issues)
+        result['window_issues'] = window_issues
         await run_in_threadpool(tasks.finish,task,now=self.clock(),result=result)

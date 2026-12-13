@@ -328,7 +328,7 @@ python3 memory_core/dev/environment.py destroy
 
 ## 主题总结（版本 18）
 
-`TopicSummaryStore` 复用每日任务锁、主题父子字段与到期自动入库开关。只处理五个固定主题键 `relationship / others / work / interests / health` 的在场原子卡，按主主题和事件日期分组；缺事件日期时才取入库日期。每月 3 日只看已结束的完整月份，少于 `MEMORY_TOPIC_SUMMARY_MIN_CARDS=5` 张的月份并到下一个窗口；整个月加入后超过 `MEMORY_TOPIC_SUMMARY_MAX_CARDS=30` 张时，本次报错并保留全部来源，不截断半个月或偷偷丢卡。门槛沿用原实现的 5/30 张，均可配置。
+`TopicSummaryStore` 复用每日任务锁、主题父子字段与到期自动入库开关。只处理五个固定主题键 `relationship / others / work / interests / health` 的在场原子卡，按主主题和事件日期分组；缺事件日期时才取入库日期。每月 3 日只看已结束的完整月份，少于 `MEMORY_TOPIC_SUMMARY_MIN_CARDS=5` 张的月份并到下一个窗口。整个月加入后超过 `MEMORY_TOPIC_SUMMARY_MAX_CARDS` 时仅跳过该窗口，全部来源保留到下次月度整理。上限默认 40 张，已有 `.env` 中显式设置的值优先。
 
 只新增总结批次和来源关联两张表。来源表保存同空间卡片编号、内容校验摘要与 written/skipped 结果，不复制原卡正文；删卡时清空关联和校验摘要。模型必须为每个输入编号给出恰好一次结果，无跳过理由分类。模型输出不合格式最多重试一次；费用元数据随调用记入批次及月度任务，不保存模型思考或完整请求。
 

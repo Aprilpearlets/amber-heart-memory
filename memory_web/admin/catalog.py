@@ -200,14 +200,17 @@ class Catalog:
                 pending_filter=direct_import_draft_filter(installation['version']))
                 if installation['version']>=DELAYED_APPROVAL_VERSION else dict(enabled=False,delay_hours=self.approval_policy.delay_hours,
                     ready_count=0,manual_count=0,next_run_at=None,overdue=False,last_error_code=None))
-            summaries = dict(configured=topic_summary_configured,
+            summaries = dict(configured=topic_summary_configured, window_issues=[],
                 status='waiting' if topic_summary_configured else 'unconfigured')
             if installation['version'] >= TOPIC_SUMMARY_VERSION:
                 counts['pending'] += connection.execute("SELECT count(*) AS n FROM memory_core.topic_summary_batches WHERE bot_id=%s AND status='pending'",(space,)).fetchone()['n']
                 counts['rejected'] += connection.execute("SELECT count(*) AS n FROM memory_core.topic_summary_batches WHERE bot_id=%s AND status='rejected'",(space,)).fetchone()['n']
-                latest_summary = connection.execute("SELECT state,business_date,last_error_code FROM memory_core.daily_tasks WHERE bot_id=%s AND task_kind='topic_summaries' ORDER BY business_date DESC LIMIT 1",(space,)).fetchone()
-                if latest_summary and topic_summary_configured:
-                    summaries.update(latest_summary,status=latest_summary['state'])
+                latest_summary = connection.execute("""SELECT state,business_date,last_error_code,result->'window_issues' AS window_issues
+                    FROM memory_core.daily_tasks WHERE bot_id=%s AND task_kind='topic_summaries' ORDER BY business_date DESC LIMIT 1""",(space,)).fetchone()
+                if latest_summary:
+                    summaries['window_issues'] = latest_summary.pop('window_issues') or []
+                    if topic_summary_configured:
+                        summaries.update(latest_summary,status=latest_summary['state'])
             archive_health = (receipt_health(connection, space, self.archive_policy, now)
                 if installation['version'] >= ARCHIVE_VERSION else None)
             version = installation['version']

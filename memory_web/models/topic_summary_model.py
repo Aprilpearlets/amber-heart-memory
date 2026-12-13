@@ -29,7 +29,7 @@ class TopicSummaryModel:
             else:
                 result = CompletionModel(endpoint=role.base_url,key=role.api_key,model=role.model,
                     role='topic_summary',transport=self.transport,timeout=self.timeout,
-                    request_options=dict(temperature=0,max_tokens=12000)).complete_sync(prompt)
+                    request_options=dict(temperature=0,max_tokens=32000)).complete_sync(prompt)
         except Exception as exc:
             record(dict(stage='topic_summary',model=role.model,state='failed',
                 usage=safe_usage(getattr(exc,'usage',None)),

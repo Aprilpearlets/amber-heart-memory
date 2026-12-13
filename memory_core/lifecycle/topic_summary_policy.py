@@ -22,7 +22,7 @@ def previous_month(month):
 @dataclass(frozen=True)
 class TopicSummarySettings:
     minimum_cards: int = 5
-    maximum_cards: int = 30
+    maximum_cards: int = 40
 
     def __post_init__(self):
         if (type(self.minimum_cards) is not int or type(self.maximum_cards) is not int
@@ -33,7 +33,7 @@ class TopicSummarySettings:
     def from_env(cls):
         try:
             return cls(int(os.environ.get('MEMORY_TOPIC_SUMMARY_MIN_CARDS', '5')),
-                       int(os.environ.get('MEMORY_TOPIC_SUMMARY_MAX_CARDS', '30')))
+                       int(os.environ.get('MEMORY_TOPIC_SUMMARY_MAX_CARDS', cls.maximum_cards)))
         except ValueError:
             raise ValueError('主题总结窗口张数配置无效') from None
 

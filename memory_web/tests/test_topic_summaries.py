@@ -2,6 +2,7 @@ import asyncio
 from dataclasses import replace
 from datetime import timedelta
 import json
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -65,13 +66,15 @@ class TopicWebTests(DatabaseTestCase):
         self.store=TopicSummaryStore(self.app,'one')
         self.topic=next(t['id'] for t in self.store.topics() if t['preset_key']=='interests')
     def tearDown(self):pass
-    def seed(self,dates=('2026-10-01',)*5):
+    def seed(self,dates=('2026-10-01',)*5,*,topic_id=None):
+        topic_id = self.topic if topic_id is None else topic_id
+        cards = PostgresStore(self.app,'one')
         ids=[]
         for day in dates:
-            mid=PostgresStore(self.app,'one').write_card('合成读者记录了植物学习的过程。',[1,0,0],title='合成植物笔记',source_date=day)
+            mid=cards.write_card('合成读者记录了植物学习的过程。',[1,0,0],title='合成植物笔记',source_date=day)
             with connect(self.app) as c:
-                c.execute('UPDATE memory_core.memory_items SET primary_topic_id=%s,created_at=%s WHERE id=%s',(self.topic,NOW.isoformat(),mid))
-                c.execute("INSERT INTO memory_core.memory_topics(bot_id,memory_id,topic_id) VALUES ('one',%s,%s)",(mid,self.topic))
+                c.execute('UPDATE memory_core.memory_items SET primary_topic_id=%s,created_at=%s WHERE id=%s',(topic_id,NOW.isoformat(),mid))
+                c.execute("INSERT INTO memory_core.memory_topics(bot_id,memory_id,topic_id) VALUES ('one',%s,%s)",(mid,topic_id))
             ids.append(mid)
         return ids
     def jobs(self,model=None,settings=None):
@@ -100,7 +103,46 @@ class TopicWebTests(DatabaseTestCase):
         http,_=self.client();overview=http.get('/api/spaces/one/overview').json()
         self.assertEqual(overview['pending'],1);self.assertEqual(overview['auto_approval']['ready_count'],1)
         self.assertEqual(overview['topic_summaries']['status'],'done')
+        self.assertEqual(overview['topic_summaries']['window_issues'], [])
         self.assertIn('2026-10',self.model.calls[0]);self.assertNotIn('主题总结未配置',self.model.calls[0])
+
+    def test_overflow_skips_one_window_and_other_windows_can_publish(self):
+        topics = {topic['preset_key']: topic for topic in self.store.topics()}
+        work = topics['work']['id']
+        overflow = self.seed(('2026-09-01',)*41)
+        self.seed(('2026-10-01',)*40)
+        self.seed(topic_id=work)
+
+        tasks = DailyTasks(self.app, 'one')
+        before_retry = self.now - timedelta(minutes=6)
+        with tasks.run_lock() as acquired:
+            self.assertTrue(acquired)
+            task = tasks.claim('topic_summaries', '2026-11-03', now=before_retry)
+            tasks.fail(task, 'topic_summary_window_overflow', now=before_retry)
+        with patch.dict(os.environ):
+            os.environ.pop('MEMORY_TOPIC_SUMMARY_MAX_CARDS', None)
+            os.environ.pop('MEMORY_TOPIC_SUMMARY_MIN_CARDS', None)
+            jobs = self.jobs()
+            self.tick(jobs)
+            self.tick(jobs)
+
+        self.assertEqual(len(self.model.calls), 2)
+        with connect(self.app) as c:
+            batches = c.execute("""SELECT b.topic_id,b.window_start,b.status,count(s.memory_id) AS sources
+                FROM memory_core.topic_summary_batches b JOIN memory_core.topic_summary_sources s ON s.batch_id=b.id
+                WHERE b.bot_id='one' GROUP BY b.id ORDER BY b.topic_id""").fetchall()
+            remaining = c.execute("""SELECT count(*) AS n FROM memory_core.memory_items
+                WHERE id=ANY(%s) AND parent_reflection_id IS NULL AND gardener_result IS NULL""", (overflow,)).fetchone()
+        self.assertEqual({(r['topic_id'],r['window_start'],r['status'],r['sources']) for r in batches},
+                         {(self.topic,'2026-10','pending',40),(work,'2026-10','pending',5)})
+        self.assertEqual(remaining['n'], 41)
+        http, _ = self.client()
+        overview = http.get('/api/spaces/one/overview').json()['topic_summaries']
+        self.assertEqual(overview['status'], 'done')
+        self.assertEqual(overview['window_issues'], [dict(kind='overflow', topic=topics['interests']['name'],
+            start_month='2026-09', end_month='2026-09', card_count=41, max_cards=40)])
+        self.assertEqual(http.get('/api/spaces/two/overview').json()['topic_summaries']['window_issues'], [])
+
     def test_bad_window_retries_format_once_then_other_windows_continue(self):
         self.seed(('2026-09-01',)*5 + ('2026-10-01',)*5)
         self.model.bad_window='2026-09'
@@ -113,6 +155,11 @@ class TopicWebTests(DatabaseTestCase):
         self.assertTrue(batches[0]['error_code'])
         self.assertEqual(task['state'],'done')
         self.assertEqual(task['result']['failed_windows'],1)
+        topic = next(row['name'] for row in self.store.topics() if row['id'] == self.topic)
+        http, _ = self.client()
+        self.assertEqual(http.get('/api/spaces/one/overview').json()['topic_summaries']['window_issues'], [
+            dict(kind='failed', topic=topic, start_month='2026-09', end_month='2026-09', code='topic_summary_format_invalid')
+        ])
         self.now=NOW+timedelta(days=1)
         self.tick(self.jobs())
         self.assertEqual(len(self.model.calls),3)
@@ -177,7 +224,7 @@ class TopicWebTests(DatabaseTestCase):
             self.tick(jobs)
             calls=[r for r in server.requests if r['body'].get('model')=='synthetic-topic-role']
         self.assertEqual(len(calls),1);self.assertEqual(calls[0]['authorization'],'Bearer synthetic-topic-key')
-        self.assertEqual((calls[0]['body']['temperature'], calls[0]['body']['max_tokens']), (0, 12000))
+        self.assertEqual((calls[0]['body']['temperature'], calls[0]['body']['max_tokens']), (0, 32000))
         prompt=calls[0]['body']['messages'][0]['content']
         self.assertIn('80–350 字，这是硬限制', prompt)
         self.assertIn('该主题已有的总结（仅作避免重复的背景，不是本窗口来源）',prompt)
